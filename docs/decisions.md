@@ -60,9 +60,27 @@ Chaque décision est datée et justifiée. Une décision n'est jamais réécrite
   - Les filtres de la vitrine sont construits à partir de `rayons`, sans liste codée en dur.
   - Le bissap est rangé dans « Épices », le plus proche des cinq rayons imposés. C'est une limite de classification à mesurer avec Rekognition au palier 5.
 
+## D-05 · Identité visuelle : l'auvent et l'étiquette
+
+- **Date :** 14 décembre 2026
+- **Statut :** décision de conception validée pour le projet ; validation collective et culturelle en attente.
+- **Contexte :** Jaay doit avoir une identité propre, chaleureuse et sans clichés, rester lisible sur des téléphones d'entrée de gamme, souvent en plein soleil, et donner un accès rapide au catalogue.
+- **Décision de conception :** l'accueil de la vitrine est un mur clair coiffé d'un petit auvent. La référence est architecturale, l'auvent de façade, transposée sans reproduire de photographie. C'est un choix créatif pour Jaay, pas une représentation authentifiée du marché Tilène.
+  - L'auvent : une toiture stylisée en tuiles creuses couleur carton, un bord avant plus sombre, une ombre en aplat sur le mur et deux supports latéraux discrets. Il coiffe l'accueil sans courir sur toute la largeur de l'écran.
+  - L'étiquette : sur chaque fiche, le prix est écrit sur une étiquette en carton, inclinée et percée. Elle reste l'élément distinctif des fiches produits.
+  - Couleurs : carton `#d8b98a` (toiture et étiquettes), creux des tuiles `#c6a473`, bord avant `#a5804c`, supports `#7d6340`, ombre `#e7e4dc` ; craie `#ffffff` (mur et fiches), chaux `#eef2f0` (fond), marqueur `#000000`, encre `#3d4441`, alerte `#a4161a` ; bleu `#1f4e8c`, réservé aux actions (rayon choisi, boutons, contour de focus). Les couleurs de l'auvent ne portent aucun texte ; seul le carton des étiquettes en porte. Chaque texte atteint au moins un contraste de 4,5:1 avec son fond.
+  - Typographie : uniquement des polices déjà présentes sur le téléphone, rien n'est téléchargé. Une police condensée grasse pour les prix et le nom « jaay », la police du système pour le texte.
+  - Mouvement : l'auvent est complet dès le chargement. Au défilement, il s'avance légèrement, au rythme du doigt, et s'arrête avec lui ; aucun mouvement permanent. Le mouvement disparaît si l'utilisateur a demandé la réduction des animations, et les navigateurs qui ne savent pas lier une animation au défilement affichent l'auvent immobile.
+  - Sobriété : ni illustration, ni motif décoratif, ni dégradé de couleur, ni ombre floue.
+- **Validation en attente :** l'équipe, puis si possible des vendeuses et des clientes, doivent confirmer que cette direction leur parle et ne caricature pas le marché. Cette validation n'a pas encore eu lieu. Un avis défavorable donnera lieu à une nouvelle décision qui remplacera celle-ci.
+- **Conséquences :**
+  - Couleurs, polices et tailles sont regroupées en variables au début de `web/style.css`. Changer de direction ne touche ni la structure de la page ni le code.
+  - L'auvent est un seul élément décoratif, ignoré des lecteurs d'écran, dessiné en CSS sans image ni script.
+  - La hauteur de l'accueil est réduite pour que le premier prix reste visible sans défiler sur un téléphone de 360 × 740 px.
+
 ## Décisions en attente
 
-- Identité visuelle, à valider sur une planche de style.
+- Validation collective et culturelle de l'identité visuelle (voir D-05).
 - Ce que fait le client pour acheter : se rendre à l'étal ou contacter la vendeuse.
 - Outil de déploiement à partir du palier 3 (CloudFormation proposé).
 - Politiques IAM préparées palier par palier.

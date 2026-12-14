@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="description" content="Les produits des vendeuses du marché Tilène, à Dakar : prix, unités et rayons.">
+<meta name="theme-color" content="#ffffff">
+<title>Jaay : le catalogue du marché Tilène</title>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header class="entete">
+  <div class="entete-contenu">
+    <div class="auvent" aria-hidden="true"></div>
+    <h1 class="marque">Jaay</h1>
+    <p class="accroche">Les produits des vendeuses du marché Tilène, à&nbsp;Dakar.</p>
+    <p class="mention-demo" id="mention-demo" hidden>Catalogue de démonstration&nbsp;: produits, prix et vendeuses sont fictifs.</p>
+  </div>
+</header>
+
+<main class="page">
+  <noscript><p class="sans-script">Activez JavaScript pour afficher le catalogue.</p></noscript>
+
+  <form class="outils" id="outils" role="search" aria-label="Rechercher dans le catalogue" hidden>
+    <div>
+      <label class="libelle" for="recherche">Rechercher un produit</label>
+      <input class="champ" id="recherche" type="search" placeholder="bissap, wax, karité…" autocomplete="off" spellcheck="false" enterkeyhint="search">
+    </div>
+    <fieldset class="rayons">
+      <legend class="libelle">Rayon</legend>
+      <div class="rayons-liste" id="rayons"></div>
+    </fieldset>
+  </form>
+
+  <div class="etat" id="etat">
+    <p class="etat-message" id="etat-message" role="status"></p>
+    <button class="bouton" id="etat-action" type="button" hidden></button>
+  </div>
+
+  <ul class="produits" id="produits" aria-label="Produits"></ul>
+</main>
+
+<template id="modele-fiche">
+  <li class="fiche">
+    <div class="fiche-visuel" aria-hidden="true"><span class="fiche-initiale"></span></div>
+    <div class="fiche-entete">
+      <h2 class="fiche-nom"></h2>
+      <p class="fiche-rayon"></p>
+    </div>
+    <p class="fiche-prix"><span class="etiquette"></span> <span class="fiche-unite"></span></p>
+    <p class="fiche-description"></p>
+    <p class="fiche-vendeuse"></p>
+  </li>
+</template>
+</body>
+</html>
