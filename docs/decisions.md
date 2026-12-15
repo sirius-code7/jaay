@@ -78,6 +78,18 @@ Chaque décision est datée et justifiée. Une décision n'est jamais réécrite
   - L'auvent est un seul élément décoratif, ignoré des lecteurs d'écran, dessiné en CSS sans image ni script.
   - La hauteur de l'accueil est réduite pour que le premier prix reste visible sans défiler sur un téléphone de 360 × 740 px.
 
+## D-06 · Palier 2 : préparation du User Data par deux scripts versionnés
+
+- **Date :** 15 décembre 2026
+- **Statut :** préparation validée par audit ; palier 2 non validé et aucune instance lancée
+- **Contexte :** D-02 exige une instance lancée par script AWS CLI versionné avec des données utilisateur versionnées. À l'audit, ni le modèle User Data ni le script de préparation n'étaient dans le dépôt, et les quatre fichiers de `web/` dépassent en clair la limite EC2 de 16384 octets pour les données utilisateur.
+- **Précision d'exécution de D-02 :** la préparation repose sur deux scripts versionnés. `scripts/jaay-user-data.sh` est le modèle Amazon Linux 2023 d'installation et de vérification d'httpd, avec un placeholder unique pour la charge utile. `scripts/deployer-jaay.ps1`, compatible Windows PowerShell 5.1, vérifie les empreintes SHA-256 attendues des quatre fichiers de `web/`, génère une archive tar.gz contenant exclusivement ces fichiers, l'injecte dans le modèle, refuse tout User Data de plus de 16384 octets et écrit le résultat dans `build/jaay-user-data.sh`, ignoré par Git. Il ne lance aucune instance. Le script AWS CLI de lancement reste à créer et à autoriser séparément.
+- **Vérifié :** exécution du générateur sous PowerShell 5.1 ; archive relue par extraction indépendante avec contenus identiques à `web/` ; syntaxe Bash du modèle et du généré acceptée par `bash -n` ; User Data généré de 10474 octets ; audit indépendant sans anomalie bloquante, avec deux durcissements mineurs non appliqués — déclaration explicite de `DirectoryIndex` et contrôle de la racine `/`, assertion ASCII du modèle dans le générateur. Le démarrage réel sur Amazon Linux 2023 reste non vérifié.
+- **Conséquences :**
+  - Le fichier de `build/` est un artefact régénérable et ne fait pas partie du commit ; seuls les deux scripts et cette entrée sont versionnés pour cette micro-tâche.
+  - Toute modification des fichiers de `web/` ou du modèle impose de régénérer le User Data et de revalider ses empreintes et sa taille avant tout lancement.
+  - La création des scripts ne valide ni le palier 2 ni le lancement EC2, qui restent subordonnés à des autorisations distinctes.
+
 ## Décisions en attente
 
 - Validation collective et culturelle de l'identité visuelle (voir D-05).
