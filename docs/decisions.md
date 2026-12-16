@@ -100,6 +100,24 @@ Chaque décision est datée et justifiée. Une décision n'est jamais réécrite
   - Aucune modification IAM n'est effectuée par cette décision et l'activation des MFA reportées reste à réaliser ultérieurement.
   - La préparation du lancement P2 se poursuit sans attendre ce point, sous des autorisations distinctes pour tout lancement ou changement de ressource.
 
+## D-08 · Palier 4 : catalogue DynamoDB et dépôts présignés S3
+
+- **Date :** 16 décembre 2026
+- **Statut :** validée
+- **Contexte :** le palier 3 a migré la vitrine vers S3 privé et CloudFront. Le palier 4 doit rendre le catalogue dynamique et permettre à une vendeuse de déposer une photo et un message vocal depuis son téléphone, sans qu'aucun produit soit publié automatiquement. La région unique du projet est `eu-west-2` et le budget global reste de 10 $.
+- **Décision :**
+  - La table DynamoDB `jaay-produits`, en facturation `PAY_PER_REQUEST`, utilise `produit_id` (String) comme clé primaire et l'index secondaire global `statut-cree_le-index`, avec partition `statut` (String), tri `cree_le` (String) et projection `ALL`.
+  - La table conserve les brouillons et les produits publiés. Le catalogue public ne renvoie que les produits dont le statut vaut `publie`.
+  - La fonction Lambda `jaay-catalogue`, en lecture seule DynamoDB, sert le catalogue public au format D-04.
+  - La fonction Lambda `jaay-depot-presigne` génère uniquement des URL S3 présignées permettant un dépôt sous le préfixe `entrees/`.
+  - Deux rôles IAM distincts et minimaux portent ces droits : lecture du catalogue pour la première fonction et écriture S3 limitée à `entrees/` pour la seconde.
+  - La validation humaine reste obligatoire avant toute publication. Les objets déposés sous `entrees/` ne sont jamais publics.
+  - Le point d'accès public de dépôt n'authentifie pas l'identité de la vendeuse. Les protections contre l'abus sont la validation stricte des demandes, la durée limitée des URL présignées et la concurrence réservée des fonctions Lambda exposées.
+  - L'architecture prépare les paliers suivants : Rekognition exploitera la photo déposée en palier 5, Transcribe le message vocal associé en palier 6, et Bedrock ne s'appuiera en palier 7 que sur les produits publiés, après validation humaine.
+- **Conséquences :**
+  - Aucun secret n'est nécessaire dans le dépôt ou dans les fonctions pour ce palier.
+  - La publication d'un produit reste un acte explicite distinct de son dépôt et de son traitement automatique ultérieur.
+
 ## Décisions en attente
 
 - Validation collective et culturelle de l'identité visuelle (voir D-05).
