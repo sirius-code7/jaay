@@ -90,6 +90,16 @@ Chaque décision est datée et justifiée. Une décision n'est jamais réécrite
   - Toute modification des fichiers de `web/` ou du modèle impose de régénérer le User Data et de revalider ses empreintes et sa taille avant tout lancement.
   - La création des scripts ne valide ni le palier 2 ni le lancement EC2, qui restent subordonnés à des autorisations distinctes.
 
+## D-07 · Palier 1 : MFA reportée avec réserve acceptée, progression vers P2 débloquée
+
+- **Date :** 16 décembre 2026
+- **Statut :** réserve explicitement acceptée par le responsable du projet ; palier 1 débloqué pour la progression, non entièrement conforme au PDF
+- **Contexte :** le contrôle du 15 décembre 2026 a établi la MFA racine activée, la MFA de `jaay-papa` activée, l'absence de clé d'accès pour `jaay-papa`, `jaay-roon` et `jaay-fatou`, et la MFA non activée pour `jaay-roon` et `jaay-fatou`. Le responsable du projet a décidé le 16 décembre 2026 de reporter l'activation de ces deux MFA à une étape ultérieure, sans bloquer la progression vers P2.
+- **Décision :** la MFA de `jaay-roon` et celle de `jaay-fatou` sont reportées et ne sont pas présentées comme activées ni comme accomplies. La MFA de `jaay-papa` est active. Le palier 1 est débloqué pour la progression vers P2 avec cette réserve explicitement acceptée ; sa conformité complète au PDF reste ouverte tant que les deux MFA reportées n'auront pas été activées.
+- **Conséquences :**
+  - Aucune modification IAM n'est effectuée par cette décision et l'activation des MFA reportées reste à réaliser ultérieurement.
+  - La préparation du lancement P2 se poursuit sans attendre ce point, sous des autorisations distinctes pour tout lancement ou changement de ressource.
+
 ## Décisions en attente
 
 - Validation collective et culturelle de l'identité visuelle (voir D-05).
