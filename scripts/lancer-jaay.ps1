@@ -12,7 +12,8 @@ param(
     [string]$SecurityGroupName = 'jaay-web-http',
     [string]$InstanceProfileName = 'JaayEC2SSMRole',
     [int]$VolumeSizeGiB = 8,
-    [switch]$Launch
+    [switch]$Launch,
+    [switch]$DryRun
 )
 
 $ErrorActionPreference = 'Stop'
@@ -126,7 +127,7 @@ Assert-Condition -Condition ($ami.Architecture -eq 'x86_64') -Message "Architect
 Assert-Condition -Condition ($ami.RootDeviceType -eq 'ebs') -Message "Type de peripherique racine AMI inattendu: $($ami.RootDeviceType)"
 Assert-Condition -Condition (-not [string]::IsNullOrWhiteSpace([string]$ami.RootDeviceName)) -Message 'Nom de peripherique racine AMI absent'
 
-$blockDeviceMappings = "{0},Ebs={{VolumeSize={1},VolumeType=gp3,Encrypted=true,DeleteOnTermination=true}}" -f $ami.RootDeviceName, $VolumeSizeGiB
+$blockDeviceMappings = "DeviceName={0},Ebs={{VolumeSize={1},VolumeType=gp3,Encrypted=true,DeleteOnTermination=true}}" -f $ami.RootDeviceName, $VolumeSizeGiB
 
 Write-Output '--- Parametres du lancement P2 ---'
 Write-Output "Compte: $expectedAccountId"
@@ -162,8 +163,28 @@ $runArguments = @(
     '--count', '1'
 )
 
-if ((-not $Launch) -or $WhatIfPreference) {
-    Write-Output 'MODE SIMULATION: aucune instance creee. Relancer avec -Launch pour demander le lancement.'
+if ($WhatIfPreference) {
+    Write-Output 'MODE SIMULATION (--WhatIf): aucune instance creee. Relancer avec -Launch pour demander le lancement.'
+    return
+}
+
+if ($DryRun) {
+    $dryRunArguments = @($runArguments) + '--dry-run'
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $dryRunRaw = & aws @dryRunArguments --output json 2>&1
+    $dryRunExitCode = $LASTEXITCODE
+    $ErrorActionPreference = $previousPreference
+    $dryRunText = ($dryRunRaw -join "`n")
+    if (($dryRunExitCode -ne 0) -and ($dryRunText -match 'DryRunOperation')) {
+        Write-Output 'DRYRUN_VALIDATION_OK: DryRunOperation recu, autorisations suffisantes et aucune instance creee.'
+        return
+    }
+    throw "Echec du DryRun de lancement: $dryRunText"
+}
+
+if (-not $Launch) {
+    Write-Output 'MODE SIMULATION: aucune instance creee. Relancer avec -Launch pour demander le lancement, ou -DryRun pour tester les autorisations sans creer d instance.'
     return
 }
 
