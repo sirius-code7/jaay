@@ -41,4 +41,4 @@ Le bucket S3 reste privé : l'accès public y est bloqué, ses ACL sont désacti
 
 ## 5. État de clôture
 
-La migration du site vers S3 et CloudFront ainsi que les tests d'accès sont validés. Le palier 3 n'est pas pour autant déclaré entièrement clôturé : l'instance EC2 du palier 2 `i-09760a9d8f8ea322a` est encore à terminer et sa suppression reste à vérifier. Aucune comparaison chiffrée des coûts mensuels entre l'architecture EC2 du palier 2 et l'architecture S3 et CloudFront du palier 3 n'est consignée ici ; elle reste à documenter si les chiffres deviennent disponibles.
+La migration du site vers S3 et CloudFront ainsi que les tests d'accès sont validés. L'instance EC2 du palier 2 `i-09760a9d8f8ea322a` a depuis été terminée avec succès le 16 décembre 2026. L'instance de Stockholm `i-02ef29f4ecd933855` n'a pas été supprimée : elle reste arrêtée et non touchée. Aucune comparaison chiffrée des coûts mensuels entre l'architecture EC2 du palier 2 et l'architecture S3 et CloudFront du palier 3 n'est consignée ici ; elle reste à documenter si les chiffres deviennent disponibles.
