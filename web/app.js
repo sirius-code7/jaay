@@ -1,6 +1,6 @@
 // Vitrine Jaay : lit le catalogue public (format D-04) et l'affiche.
 // Au palier 4, seule SOURCE_CATALOGUE change : la Lambda renvoie la même structure.
-const SOURCE_CATALOGUE = "catalogue.json";
+const SOURCE_CATALOGUE = "https://og6rcpdgjg3oebynxxvwjxbpdu0dmncd.lambda-url.eu-west-2.on.aws/";
 const DELAI_MAX_MS = 10000;
 
 const page = {
