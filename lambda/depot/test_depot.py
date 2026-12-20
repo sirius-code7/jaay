@@ -41,9 +41,30 @@ class FakeS3Client:
 
 
 FAKE_S3_CLIENT = FakeS3Client()
+FAKE_CLIENT_CALLS = []
+
+
+class FakeConfig:
+    def __init__(self, signature_version=None, s3=None):
+        self.signature_version = signature_version
+        self.s3 = s3
+
+
+def fake_boto3_client(service, **kwargs):
+    FAKE_CLIENT_CALLS.append({"service": service, **kwargs})
+    return FAKE_S3_CLIENT
+
+
 fake_boto3 = types.ModuleType("boto3")
-fake_boto3.client = lambda service: FAKE_S3_CLIENT
+fake_boto3.client = fake_boto3_client
 sys.modules["boto3"] = fake_boto3
+
+fake_botocore = types.ModuleType("botocore")
+fake_botocore_config = types.ModuleType("botocore.config")
+fake_botocore_config.Config = FakeConfig
+fake_botocore.config = fake_botocore_config
+sys.modules["botocore"] = fake_botocore
+sys.modules["botocore.config"] = fake_botocore_config
 
 DEPOT_PATH = Path(__file__).with_name("depot.py")
 BUCKET = "jaay-catalogue-535961305607-eu-west-2-535961305607-eu-west-2-an"
@@ -71,6 +92,7 @@ class DepotLambdaTests(unittest.TestCase):
         FAKE_S3_CLIENT.calls = []
         FAKE_S3_CLIENT.error = None
         FAKE_S3_CLIENT.result_override = None
+        FAKE_CLIENT_CALLS.clear()
         os.environ["BUCKET_NAME"] = BUCKET
         os.environ["PRESIGN_EXPIRES_SECONDS"] = "900"
         self.module = load_depot()
@@ -115,6 +137,27 @@ class DepotLambdaTests(unittest.TestCase):
         vocal_call = FAKE_S3_CLIENT.calls[1]
         self.assertIn(["content-length-range", 1, 10_485_760], vocal_call["Conditions"])
         self.assertEqual(vocal_call["Fields"]["Content-Type"], "audio/webm")
+
+    def test_s3_client_uses_regional_virtual_endpoint(self):
+        os.environ["AWS_REGION"] = "eu-west-2"
+        response = self.module.handler(
+            make_event(
+                {
+                    "vendeuse": "Awa",
+                    "photo": {"type": "image/jpeg", "taille": 10},
+                }
+            ),
+            None,
+        )
+
+        self.assertEqual(response["statusCode"], 200)
+        self.assertEqual(len(FAKE_CLIENT_CALLS), 1)
+        call = FAKE_CLIENT_CALLS[0]
+        self.assertEqual(call["service"], "s3")
+        self.assertEqual(call["region_name"], "eu-west-2")
+        self.assertEqual(call["endpoint_url"], "https://s3.eu-west-2.amazonaws.com")
+        self.assertEqual(call["config"].signature_version, "s3v4")
+        self.assertEqual(call["config"].s3, {"addressing_style": "virtual"})
 
     def test_vocal_only_mp4_becomes_m4a(self):
         response = self.module.handler(

@@ -14,6 +14,7 @@ import unicodedata
 import uuid
 
 import boto3
+from botocore.config import Config
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +52,16 @@ class GenerationError(Exception):
 def _get_s3_client():
     global _S3_CLIENT
     if _S3_CLIENT is None:
-        _S3_CLIENT = boto3.client("s3")
+        region = os.environ.get("AWS_REGION") or "eu-west-2"
+        _S3_CLIENT = boto3.client(
+            "s3",
+            region_name=region,
+            endpoint_url=f"https://s3.{region}.amazonaws.com",
+            config=Config(
+                signature_version="s3v4",
+                s3={"addressing_style": "virtual"},
+            ),
+        )
     return _S3_CLIENT
 
 
