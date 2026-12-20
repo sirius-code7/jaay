@@ -58,16 +58,26 @@ echo "== Ressources existantes Jaay (lecture seule) =="
 aws dynamodb describe-table \
   --table-name "$TABLE_NAME" --region "$REGION" \
   --query "Table.{TableArn:TableArn,TableStatus:TableStatus}" --output json
+TABLE_ARN_REEL="$(aws dynamodb describe-table \
+  --table-name "$TABLE_NAME" --region "$REGION" \
+  --query Table.TableArn --output text)"
+TABLE_STATUS_REEL="$(aws dynamodb describe-table \
+  --table-name "$TABLE_NAME" --region "$REGION" \
+  --query Table.TableStatus --output text)"
+[[ "$TABLE_ARN_REEL" == "$TABLE_ARN" ]] || fail "TableArn inattendu: $TABLE_ARN_REEL (attendu: $TABLE_ARN)"
+[[ "$TABLE_STATUS_REEL" == "ACTIVE" ]] || fail "TableStatus inattendu: $TABLE_STATUS_REEL (attendu: ACTIVE)"
+echo "Table DynamoDB verifiee: ARN exact et statut ACTIVE."
 BUCKET_LOCATION="$(aws s3api get-bucket-location --bucket "$BUCKET_NAME" --region "$REGION" --query LocationConstraint --output text)"
 [[ "$BUCKET_LOCATION" == "$REGION" ]] || fail "Localisation du bucket inattendue: $BUCKET_LOCATION"
 echo "Bucket localise en $BUCKET_LOCATION."
 
-echo "== Notification P5 existante : lecture et verification avant toute creation =="
-aws s3api get-bucket-notification-configuration \
-  --bucket "$BUCKET_NAME" --region "$REGION" --output json \
-  > "$BUILD_DIR/notification-preflight.json"
-EXPECTED_CLASSIFICATION_ARN="$CLASSIFICATION_ARN" \
-python3 - "$BUILD_DIR/notification-preflight.json" <<'PY'
+verifier_notification_p5() {
+  echo "== Notification P5 : lecture et verification (lecture seule) =="
+  aws s3api get-bucket-notification-configuration \
+    --bucket "$BUCKET_NAME" --region "$REGION" --output json \
+    > "$BUILD_DIR/notification-preflight.json"
+  EXPECTED_CLASSIFICATION_ARN="$CLASSIFICATION_ARN" \
+  python3 - "$BUILD_DIR/notification-preflight.json" <<'PY'
 import json
 import os
 import sys
@@ -102,6 +112,8 @@ if (
     sys.exit(3)
 print("Entree P5 verifiee: Id, ARN classification, ObjectCreated:Post, prefixe entrees/ sans suffixe")
 PY
+}
+verifier_notification_p5
 
 assert_lambda_absent() {
   if aws lambda get-function --function-name "$1" --region "$REGION" >/dev/null 2>&1; then
@@ -239,6 +251,20 @@ cat > "$BUILD_DIR/event-pattern.json" <<'JSON'
   "detail": {"JobStatus": ["COMPLETED", "FAILED"]}
 }
 JSON
+
+echo "== Controles finaux en lecture seule juste avant la premiere creation =="
+verifier_notification_p5
+assert_lambda_absent "$STARTER_FUNCTION"
+assert_lambda_absent "$COMPLETION_FUNCTION"
+assert_role_absent "$STARTER_ROLE"
+assert_role_absent "$COMPLETION_ROLE"
+if aws events describe-rule --name "$EVENT_RULE" --region "$REGION" >/dev/null 2>&1; then
+  fail "Regle EventBridge deja existante, arret sans modification: $EVENT_RULE"
+fi
+if aws transcribe get-vocabulary --vocabulary-name "$VOCABULARY_NAME" --region "$REGION" >/dev/null 2>&1; then
+  fail "Vocabulaire deja existant, arret sans modification: $VOCABULARY_NAME"
+fi
+echo "Controles finaux conformes: premiere creation autorisee par le script."
 
 echo "== Roles IAM =="
 aws iam create-role \
