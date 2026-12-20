@@ -21,14 +21,18 @@ COMPLETION_FUNCTION="jaay-transcription-terminee"
 STARTER_ROLE="jaay-lambda-transcription-demarrage-role"
 COMPLETION_ROLE="jaay-lambda-transcription-terminee-role"
 EVENT_RULE="jaay-transcription-terminee"
+CLASSIFICATION_ARN="arn:aws:lambda:eu-west-2:535961305607:function:jaay-classification-photo"
+STARTER_ARN_EXPECTED="arn:aws:lambda:eu-west-2:535961305607:function:jaay-transcription-demarrage"
 BUILD_DIR="build/p6-ml8"
 
 if [[ "${CONFIRME_NETTOYAGE_P6:-}" != "oui" ]]; then
   echo "NETTOYAGE ML-8 EN MODE AFFICHAGE (aucun appel AWS effectue)."
   echo "Avec CONFIRME_NETTOYAGE_P6=oui, ce script supprimerait uniquement :"
   echo "  - la regle EventBridge $EVENT_RULE et ses cibles ;"
-  echo "  - l'entree de notification S3 jaay-transcription-demarrage"
-  echo "    (toutes les autres entrees, dont P5, sont preservees) ;"
+  echo "  - les quatre entrees de notification S3 de demarrage"
+  echo "    jaay-transcription-demarrage-* (apres verification stricte des"
+  echo "    six entrees P5/P6, l'entree P5 d'origine est restauree et toutes"
+  echo "    les autres configurations sont preservees) ;"
   echo "  - les fonctions $STARTER_FUNCTION et $COMPLETION_FUNCTION ;"
   echo "  - les roles $STARTER_ROLE et $COMPLETION_ROLE"
   echo "    (politiques inline puis managée des journaux retirees) ;"
@@ -52,6 +56,140 @@ ACTUAL_ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
 [[ "$ACTUAL_ACCOUNT" == "$ACCOUNT_ID" ]] || fail "Compte inattendu: $ACTUAL_ACCOUNT"
 echo "Compte $ACTUAL_ACCOUNT, region $REGION."
 
+echo "== Notification S3 : verification stricte des six entrees puis restauration P5 =="
+aws s3api get-bucket-notification-configuration \
+  --bucket "$BUCKET_NAME" --region "$REGION" --output json \
+  > "$BUILD_DIR/notification-avant-nettoyage.json"
+# ML8_NOTIFICATION_RESTORE_BEGIN
+EXPECTED_CLASSIFICATION_ARN="$CLASSIFICATION_ARN" \
+EXPECTED_STARTER_ARN="$STARTER_ARN_EXPECTED" \
+python3 - "$BUILD_DIR/notification-avant-nettoyage.json" "$BUILD_DIR/notification-apres-nettoyage.json" "$BUILD_DIR/notification-mode.txt" <<'PY'
+import json
+import os
+import sys
+
+before_path, after_path, mode_path = sys.argv[1], sys.argv[2], sys.argv[3]
+with open(before_path, encoding="utf-8") as fh:
+    config = json.load(fh)
+entries = config.get("LambdaFunctionConfigurations") or []
+
+def fail(message):
+    print(f"BLOQUE: {message}", file=sys.stderr)
+    sys.exit(3)
+
+def filter_rules(entry):
+    return {
+        (r.get("Name"), r.get("Value"))
+        for r in (((entry.get("Filter") or {}).get("Key") or {}).get("FilterRules") or [])
+    }
+
+def matches(entry, entry_id, arn, rules):
+    return (
+        entry.get("Id") == entry_id
+        and entry.get("LambdaFunctionArn") == arn
+        and entry.get("Events") == ["s3:ObjectCreated:Post"]
+        and filter_rules(entry) == rules
+    )
+
+classification_arn = os.environ["EXPECTED_CLASSIFICATION_ARN"]
+starter_arn = os.environ["EXPECTED_STARTER_ARN"]
+prefix_only = {("Prefix", "entrees/")}
+
+def with_suffix(suffix):
+    return prefix_only | {("Suffix", suffix)}
+
+orig_id = "JaayClassificationPhotoPost"
+png_id = "JaayClassificationPhotoPostPng"
+p6_ids = {ext: f"jaay-transcription-demarrage-{ext}" for ext in ("webm", "m4a", "mp3", "ogg")}
+
+orig_candidates = [e for e in entries if e.get("Id") == orig_id]
+orig_exact = [e for e in orig_candidates if matches(e, orig_id, classification_arn, prefix_only)]
+jpg_exact = [e for e in orig_candidates if matches(e, orig_id, classification_arn, with_suffix(".jpg"))]
+png_exact = [
+    e for e in entries
+    if matches(e, png_id, classification_arn, with_suffix(".png"))
+]
+p6_exact = {}
+for ext, entry_id in p6_ids.items():
+    p6_exact[ext] = [
+        e for e in entries
+        if matches(e, entry_id, starter_arn, with_suffix(f".{ext}"))
+    ]
+starter_entries = [e for e in entries if e.get("LambdaFunctionArn") == starter_arn]
+reserved_ids = {png_id, *p6_ids.values()}
+reserved_present = [e for e in entries if e.get("Id") in reserved_ids]
+
+if (
+    len(orig_candidates) == 1
+    and len(orig_exact) == 1
+    and not png_exact
+    and all(len(v) == 0 for v in p6_exact.values())
+    and not starter_entries
+    and not reserved_present
+):
+    mode = "none"
+    restored = entries
+elif (
+    len(orig_candidates) == 1
+    and len(jpg_exact) == 1
+    and len(png_exact) == 1
+    and all(len(v) == 1 for v in p6_exact.values())
+    and len(starter_entries) == 4
+    and len(reserved_present) == 5
+):
+    mode = "restore"
+    jpg_entry = jpg_exact[0]
+    png_entry = png_exact[0]
+    p6_entries = {id(e) for values in p6_exact.values() for e in values}
+    restored = []
+    for entry in entries:
+        if entry is jpg_entry:
+            restored.append(
+                {
+                    "Id": orig_id,
+                    "LambdaFunctionArn": classification_arn,
+                    "Events": ["s3:ObjectCreated:Post"],
+                    "Filter": {
+                        "Key": {
+                            "FilterRules": [
+                                {"Name": "Prefix", "Value": "entrees/"}
+                            ]
+                        }
+                    },
+                }
+            )
+        elif entry is png_entry or id(entry) in p6_entries:
+            continue
+        else:
+            restored.append(entry)
+else:
+    fail(
+        "configuration de notification differente des etats attendus "
+        f"(P5 origine={len(orig_exact)}, P5 jpg={len(jpg_exact)}, "
+        f"P5 png={len(png_exact)}, entrees starter par ARN={len(starter_entries)}, "
+        f"entrees a identifiant reserve={len(reserved_present)}); "
+        "arret avant toute ecriture S3 et avant toute suppression"
+    )
+
+config["LambdaFunctionConfigurations"] = restored
+with open(after_path, "w", encoding="utf-8") as fh:
+    json.dump(config, fh, indent=2)
+    fh.write("\n")
+with open(mode_path, "w", encoding="utf-8") as fh:
+    fh.write(mode + "\n")
+print(f"Notification verifiee (mode={mode}): {len(restored)} entree(s) apres restauration")
+PY
+# ML8_NOTIFICATION_RESTORE_END
+NOTIFICATION_MODE="$(cat "$BUILD_DIR/notification-mode.txt")"
+if [[ "$NOTIFICATION_MODE" == "restore" ]]; then
+  aws s3api put-bucket-notification-configuration \
+    --bucket "$BUCKET_NAME" --region "$REGION" \
+    --notification-configuration "file://$BUILD_DIR/notification-apres-nettoyage.json"
+  echo "Notification restauree: P5 d'origine retablie, entrees P6 retirees, autres configurations preservees."
+else
+  echo "Notification deja a l'etat P5 d'origine: aucune pose effectuee."
+fi
+
 echo "== Regle EventBridge =="
 if aws events describe-rule --name "$EVENT_RULE" --region "$REGION" >/dev/null 2>&1; then
   TARGET_IDS="$(aws events list-targets-by-rule --rule "$EVENT_RULE" --region "$REGION" --query 'Targets[].Id' --output text)"
@@ -63,42 +201,6 @@ if aws events describe-rule --name "$EVENT_RULE" --region "$REGION" >/dev/null 2
   echo "Regle $EVENT_RULE supprimee."
 else
   echo "Regle $EVENT_RULE absente, ignoree."
-fi
-
-echo "== Notification S3 : retrait de la seule entree demarrage =="
-aws s3api get-bucket-notification-configuration \
-  --bucket "$BUCKET_NAME" --region "$REGION" --output json \
-  > "$BUILD_DIR/notification-avant-nettoyage.json"
-STARTER_ID="jaay-transcription-demarrage" \
-python3 - "$BUILD_DIR/notification-avant-nettoyage.json" "$BUILD_DIR/notification-apres-nettoyage.json" <<'PY'
-import json
-import os
-import sys
-
-before_path, after_path = sys.argv[1], sys.argv[2]
-with open(before_path, encoding="utf-8") as fh:
-    config = json.load(fh)
-entries = config.get("LambdaFunctionConfigurations") or []
-kept = [entry for entry in entries if entry.get("Id") != os.environ["STARTER_ID"]]
-if len(kept) != len(entries):
-    config["LambdaFunctionConfigurations"] = kept
-    with open(after_path, "w", encoding="utf-8") as fh:
-        json.dump(config, fh, indent=2)
-        fh.write("\n")
-    print(f"Entree demarrage retiree localement: {len(kept)} entree(s) conservee(s)")
-else:
-    print("Entree demarrage absente, notification inchangee")
-    with open(after_path, "w", encoding="utf-8") as fh:
-        json.dump(config, fh, indent=2)
-        fh.write("\n")
-PY
-if grep -q '"jaay-transcription-demarrage"' "$BUILD_DIR/notification-apres-nettoyage.json"; then
-  echo "Notification inchangee (entree demarrage deja absente), aucune pose effectuee."
-else
-  aws s3api put-bucket-notification-configuration \
-    --bucket "$BUCKET_NAME" --region "$REGION" \
-    --notification-configuration "file://$BUILD_DIR/notification-apres-nettoyage.json"
-  echo "Notification mise a jour sans l'entree de demarrage."
 fi
 
 echo "== Fonctions Lambda =="

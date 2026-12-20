@@ -16,6 +16,8 @@ ACCOUNT_ID="535961305607"
 BUCKET_NAME="jaay-catalogue-535961305607-eu-west-2-535961305607-eu-west-2-an"
 TABLE_NAME="jaay-produits"
 TABLE_ARN="arn:aws:dynamodb:eu-west-2:535961305607:table/jaay-produits"
+CLASSIFICATION_FUNCTION="jaay-classification-photo"
+CLASSIFICATION_ARN="arn:aws:lambda:eu-west-2:535961305607:function:jaay-classification-photo"
 VOCABULARY_NAME="jaay-vocabulaire-fr"
 STARTER_FUNCTION="jaay-transcription-demarrage"
 COMPLETION_FUNCTION="jaay-transcription-terminee"
@@ -59,6 +61,47 @@ aws dynamodb describe-table \
 BUCKET_LOCATION="$(aws s3api get-bucket-location --bucket "$BUCKET_NAME" --region "$REGION" --query LocationConstraint --output text)"
 [[ "$BUCKET_LOCATION" == "$REGION" ]] || fail "Localisation du bucket inattendue: $BUCKET_LOCATION"
 echo "Bucket localise en $BUCKET_LOCATION."
+
+echo "== Notification P5 existante : lecture et verification avant toute creation =="
+aws s3api get-bucket-notification-configuration \
+  --bucket "$BUCKET_NAME" --region "$REGION" --output json \
+  > "$BUILD_DIR/notification-preflight.json"
+EXPECTED_CLASSIFICATION_ARN="$CLASSIFICATION_ARN" \
+python3 - "$BUILD_DIR/notification-preflight.json" <<'PY'
+import json
+import os
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as fh:
+    config = json.load(fh)
+entries = config.get("LambdaFunctionConfigurations") or []
+reserved_ids = {
+    "JaayClassificationPhotoPostPng",
+    *(f"jaay-transcription-demarrage-{ext}" for ext in ("webm", "m4a", "mp3", "ogg")),
+}
+reserved_present = [e.get("Id") for e in entries if e.get("Id") in reserved_ids]
+if reserved_present:
+    print(f"BLOQUE: identifiants reserves deja presents, quel que soit leur ARN: {sorted(reserved_present)}", file=sys.stderr)
+    sys.exit(3)
+matches = [e for e in entries if e.get("Id") == "JaayClassificationPhotoPost"]
+if len(matches) != 1:
+    print(f"BLOQUE: entree P5 JaayClassificationPhotoPost trouvee {len(matches)} fois (1 attendue)", file=sys.stderr)
+    sys.exit(3)
+entry = matches[0]
+rules = {
+    (r.get("Name"), r.get("Value"))
+    for r in (((entry.get("Filter") or {}).get("Key") or {}).get("FilterRules") or [])
+}
+expected_arn = os.environ["EXPECTED_CLASSIFICATION_ARN"]
+if (
+    entry.get("LambdaFunctionArn") != expected_arn
+    or entry.get("Events") != ["s3:ObjectCreated:Post"]
+    or rules != {("Prefix", "entrees/")}
+):
+    print("BLOQUE: entree P5 differente de l'etat attendu (ARN/evenement/prefixe sans suffixe)", file=sys.stderr)
+    sys.exit(3)
+print("Entree P5 verifiee: Id, ARN classification, ObjectCreated:Post, prefixe entrees/ sans suffixe")
+PY
 
 assert_lambda_absent() {
   if aws lambda get-function --function-name "$1" --region "$REGION" >/dev/null 2>&1; then
@@ -292,7 +335,8 @@ echo "== Notification S3 : lecture complete puis fusion (P5 preserve) =="
 aws s3api get-bucket-notification-configuration \
   --bucket "$BUCKET_NAME" --region "$REGION" --output json \
   > "$BUILD_DIR/notification-avant.json"
-STARTER_ARN="$STARTER_ARN" STARTER_ID="jaay-transcription-demarrage" \
+# ML8_NOTIFICATION_TRANSFORM_BEGIN
+STARTER_ARN="$STARTER_ARN" EXPECTED_CLASSIFICATION_ARN="$CLASSIFICATION_ARN" \
 python3 - "$BUILD_DIR/notification-avant.json" "$BUILD_DIR/notification-apres.json" <<'PY'
 import json
 import os
@@ -302,22 +346,74 @@ before_path, after_path = sys.argv[1], sys.argv[2]
 with open(before_path, encoding="utf-8") as fh:
     config = json.load(fh)
 entries = config.get("LambdaFunctionConfigurations") or []
-if any(entry.get("Id") == os.environ["STARTER_ID"] for entry in entries):
-    raise SystemExit("Entree de notification demarrage deja presente: nettoyage prealable requis")
-entries.append(
-    {
-        "Id": os.environ["STARTER_ID"],
-        "LambdaFunctionArn": os.environ["STARTER_ARN"],
-        "Events": ["s3:ObjectCreated:Post"],
-        "Filter": {"Key": {"FilterRules": [{"Name": "Prefix", "Value": "entrees/"}]}},
+
+def fail(message):
+    print(f"BLOQUE: {message}", file=sys.stderr)
+    sys.exit(3)
+
+def filter_rules(entry):
+    return {
+        (r.get("Name"), r.get("Value"))
+        for r in (((entry.get("Filter") or {}).get("Key") or {}).get("FilterRules") or [])
     }
-)
-config["LambdaFunctionConfigurations"] = entries
+
+expected_arn = os.environ["EXPECTED_CLASSIFICATION_ARN"]
+starter_arn = os.environ["STARTER_ARN"]
+matches = [e for e in entries if e.get("Id") == "JaayClassificationPhotoPost"]
+if len(matches) != 1:
+    fail(f"entree P5 JaayClassificationPhotoPost trouvee {len(matches)} fois (1 attendue)")
+p5 = matches[0]
+if (
+    p5.get("LambdaFunctionArn") != expected_arn
+    or p5.get("Events") != ["s3:ObjectCreated:Post"]
+    or filter_rules(p5) != {("Prefix", "entrees/")}
+):
+    fail("entree P5 differente de l'etat attendu (ARN/evenement/prefixe sans suffixe)")
+if any(e.get("LambdaFunctionArn") == starter_arn for e in entries):
+    fail("entree(s) pointant deja sur le starter P6: nettoyage prealable requis")
+reserved_ids = {
+    "JaayClassificationPhotoPostPng",
+    *(f"jaay-transcription-demarrage-{ext}" for ext in ("webm", "m4a", "mp3", "ogg")),
+}
+reserved_present = [e.get("Id") for e in entries if e.get("Id") in reserved_ids]
+if reserved_present:
+    fail(f"identifiants reserves deja presents, quel que soit leur ARN: {sorted(reserved_present)}")
+
+def make_entry(entry_id, arn, suffix):
+    return {
+        "Id": entry_id,
+        "LambdaFunctionArn": arn,
+        "Events": ["s3:ObjectCreated:Post"],
+        "Filter": {
+            "Key": {
+                "FilterRules": [
+                    {"Name": "Prefix", "Value": "entrees/"},
+                    {"Name": "Suffix", "Value": suffix},
+                ]
+            }
+        },
+    }
+
+index = entries.index(p5)
+replacement = [
+    make_entry("JaayClassificationPhotoPost", expected_arn, ".jpg"),
+    make_entry("JaayClassificationPhotoPostPng", expected_arn, ".png"),
+]
+merged = entries[:index] + replacement + entries[index + 1 :]
+for ext in ("webm", "m4a", "mp3", "ogg"):
+    merged.append(
+        make_entry(f"jaay-transcription-demarrage-{ext}", starter_arn, f".{ext}")
+    )
+config["LambdaFunctionConfigurations"] = merged
 with open(after_path, "w", encoding="utf-8") as fh:
     json.dump(config, fh, indent=2)
     fh.write("\n")
-print(f"Notification fusionnee: {len(entries)} entree(s) Lambda, configurations P5 preservees")
+print(
+    f"Notification partitionnee par suffixes: {len(merged)} entree(s) Lambda, "
+    "P5 conservee en .jpg/.png, configurations etrangeres preservees"
+)
 PY
+# ML8_NOTIFICATION_TRANSFORM_END
 aws s3api put-bucket-notification-configuration \
   --bucket "$BUCKET_NAME" --region "$REGION" \
   --notification-configuration "file://$BUILD_DIR/notification-apres.json"

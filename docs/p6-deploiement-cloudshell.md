@@ -27,7 +27,7 @@ aws transcribe get-vocabulary --vocabulary-name jaay-vocabulaire-fr --region eu-
 aws events describe-rule --name jaay-transcription-terminee --region eu-west-2 --query "Rule.{Name:Name,Arn:Arn,State:State}" --output json; echo "EXIT=$?"
 ```
 
-Lecture attendue au premier déploiement : compte `535961305607`, table `ACTIVE`, bucket en `eu-west-2`, notification existante conservée telle quelle (P5), fonctions/rôles/règle/vocabulaire absents (`ResourceNotFoundException`/`NoSuchEntity`/`NotFoundException` selon le service). Un `AccessDenied` ou une session expirée rend l'état indéterminé : arrêter, ne pas improviser de création.
+Lecture attendue au premier déploiement : compte `535961305607`, table `ACTIVE`, bucket en `eu-west-2`, notification existante contenant exactement une entrée `JaayClassificationPhotoPost` (ARN de la classification attendu, `s3:ObjectCreated:Post`, préfixe `entrees/` sans suffixe), fonctions/rôles/règle/vocabulaire absents (`ResourceNotFoundException`/`NoSuchEntity`/`NotFoundException` selon le service). Un `AccessDenied` ou une session expirée rend l'état indéterminé : arrêter, ne pas improviser de création.
 
 ## 3. Politiques IAM intégrales prévues
 
@@ -120,7 +120,7 @@ Le script refuse de créer quoi que ce soit tant que la sonde `list-transcriptio
 CONFIRME_COUT_P6=oui CONFIRME_DEPLOIEMENT_P6=oui bash scripts/deployer-transcription-p6.sh
 ```
 
-Le script exécute ensuite, dans l'ordre : contrôles compte/région et sonde Transcribe ; relectures table/bucket et refus de toute collision de nom ; construction du ZIP déterministe `build/jaay-transcription-p6.zip` (entrée unique `transcription.py`, horodatage figé) et du fichier de vocabulaire depuis `VOCABULAIRE_TERMES` ; création des deux rôles ; téléversement du fichier de vocabulaire sous `transcriptions/vocabulaire/jaay-vocabulaire-fr.txt` puis `create-vocabulary` en `fr-FR` ; création des deux fonctions (démarrage : `transcription.handler_demarrer`, 256 Mo/30 s ; complétion : `transcription.handler_termine`, 256 Mo/60 s ; Python 3.12) ; règle EventBridge `jaay-transcription-terminee` filtrée sur les statuts `COMPLETED`/`FAILED` et sa permission ; permissions Lambda pour S3 (démarrage) puis EventBridge (complétion) ; **enfin** relecture complète de la notification du bucket, fusion d'une seule entrée de démarrage (`s3:ObjectCreated:Post`, préfixe `entrees/`, identifiant `jaay-transcription-demarrage`) en préservant toutes les entrées existantes, pose, puis relectures finales. Si la pose de notification est refusée (par exemple chevauchement refusé avec la configuration P5), le script s'arrête : ne pas forcer, consigner l'erreur et trancher une variante (entrées suffixées) par une micro-tâche séparée.
+Le script exécute ensuite, dans l'ordre : contrôles compte/région et sonde Transcribe ; relectures table/bucket et refus de toute collision de nom ; construction du ZIP déterministe `build/jaay-transcription-p6.zip` (entrée unique `transcription.py`, horodatage figé) et du fichier de vocabulaire depuis `VOCABULAIRE_TERMES` ; création des deux rôles ; téléversement du fichier de vocabulaire sous `transcriptions/vocabulaire/jaay-vocabulaire-fr.txt` puis `create-vocabulary` en `fr-FR` ; création des deux fonctions (démarrage : `transcription.handler_demarrer`, 256 Mo/30 s ; complétion : `transcription.handler_termine`, 256 Mo/60 s ; Python 3.12) ; règle EventBridge `jaay-transcription-terminee` filtrée sur les statuts `COMPLETED`/`FAILED` et sa permission ; permissions Lambda pour S3 (démarrage) puis EventBridge (complétion) ; **enfin** relecture complète de la notification du bucket, vérification stricte de l'entrée P5 d'origine (identifiant unique, ARN de classification attendu, `s3:ObjectCreated:Post`, préfixe `entrees/` sans suffixe), puis **partition par suffixes** : l'entrée P5 est remplacée par deux entrées de même ARN en `.jpg` et `.png`, et quatre entrées de démarrage `jaay-transcription-demarrage-webm|m4a|mp3|ogg` sont ajoutées avec les mêmes préfixe et événement — aucune clé ne peut correspondre à deux entrées, et toutes les autres configurations du bucket sont préservées à l'identique. Toute divergence par rapport à cet état attendu arrête le script avant la pose. Si la pose de notification est refusée, le script s'arrête sans forcer : consigner l'erreur complète pour analyse avant tout nouvel essai.
 
 ## 5. Vérifications post-déploiement (lecture seule)
 
@@ -137,7 +137,7 @@ aws events list-targets-by-rule --rule jaay-transcription-terminee --region eu-w
 aws s3api get-bucket-notification-configuration --bucket jaay-catalogue-535961305607-eu-west-2-535961305607-eu-west-2-an --region eu-west-2 --output json
 ```
 
-Le `CodeSha256` déployé doit correspondre au SHA-256 du ZIP construit par le script (conversion base64→hex). Relire aussi, dans la notification finale, que l'entrée P5 d'origine est toujours présente et inchangée.
+Le `CodeSha256` déployé doit correspondre au SHA-256 du ZIP construit par le script (conversion base64→hex). Relire aussi, dans la notification finale, les six entrées attendues — P5 en `.jpg` (identifiant d'origine) et `.png` vers l'ARN de classification, P6 en `.webm`/`.m4a`/`.mp3`/`.ogg` vers l'ARN de démarrage, toutes en `s3:ObjectCreated:Post` avec le préfixe `entrees/` — et vérifier que toute configuration étrangère présente avant déploiement est toujours là, inchangée.
 
 ## 6. Test fonctionnel contrôlé (autorisation séparée, non exécuté par ML-8)
 
@@ -155,7 +155,7 @@ Aperçu sans aucun appel AWS :
 bash scripts/nettoyer-transcription-p6.sh
 ```
 
-Nettoyage confirmé (supprime règle, entrée de notification de démarrage en préservant P5, fonctions, rôles et vocabulaire ML-8) :
+Nettoyage confirmé (vérifie d'abord les six entrées P5/P6 par ARN, événement, préfixe et suffixe — tout écart arrête sans écrire dans S3 — puis restaure l'entrée P5 d'origine unique en retirant les quatre entrées P6, et supprime règle, fonctions, rôles et vocabulaire ML-8) :
 
 ```bash
 CONFIRME_NETTOYAGE_P6=oui bash scripts/nettoyer-transcription-p6.sh
