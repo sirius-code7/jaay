@@ -188,7 +188,10 @@ def _is_not_found_job(exc):
         return True
     text = _error_text(exc).lower()
     return _error_code(exc) == "BadRequestException" and (
-        "does not exist" in text or "not found" in text
+        "does not exist" in text
+        or "not found" in text
+        or "couldn't be found" in text
+        or "could not be found" in text
     )
 
 
@@ -433,11 +436,10 @@ def _demarrer_pour_record(record):
             "MediaFileUri": f"s3://{candidate['bucket']}/{candidate['key']}"
         },
         "OutputBucketName": candidate["bucket"],
-        "OutputKeyPrefix": f"transcriptions/{candidate['depot_id']}/",
     }
     vocabulary = _vocabulary_name()
     if vocabulary:
-        params["VocabularyName"] = vocabulary
+        params["Settings"] = {"VocabularyName": vocabulary}
 
     try:
         client.start_transcription_job(**params)

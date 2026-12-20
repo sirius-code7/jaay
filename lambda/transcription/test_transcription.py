@@ -86,9 +86,9 @@ class FakeTranscribeClient:
             "TranscriptionJobStatus": "IN_PROGRESS",
             "LanguageCode": kwargs["LanguageCode"],
             "Media": copy.deepcopy(kwargs["Media"]),
-            "VocabularyName": kwargs.get("VocabularyName"),
+            "VocabularyName": (kwargs.get("Settings") or {}).get("VocabularyName"),
             "_output_bucket": kwargs["OutputBucketName"],
-            "_output_prefix": kwargs["OutputKeyPrefix"],
+            "_output_prefix": kwargs.get("OutputKeyPrefix"),
         }
         return {"TranscriptionJob": copy.deepcopy(self.jobs[name])}
 
@@ -456,14 +456,13 @@ class TranscriptionLambdaTests(unittest.TestCase):
         params = FAKE_TRANSCRIBE_CLIENT.start_calls()[0]
         self.assertEqual(params["LanguageCode"], "fr-FR")
         self.assertEqual(params["MediaFormat"], "webm")
-        self.assertEqual(params["VocabularyName"], "jaay-vocabulaire-fr")
+        self.assertNotIn("VocabularyName", params)
+        self.assertEqual(params["Settings"], {"VocabularyName": "jaay-vocabulaire-fr"})
         self.assertEqual(
             params["Media"]["MediaFileUri"], f"s3://{BUCKET}/{VOCAL_KEY}"
         )
         self.assertEqual(params["OutputBucketName"], BUCKET)
-        self.assertEqual(
-            params["OutputKeyPrefix"], f"transcriptions/{DEPOT_ID}/"
-        )
+        self.assertNotIn("OutputKeyPrefix", params)
         self.assertTrue(params["TranscriptionJobName"].startswith(f"jaay-{DEPOT_ID}-"))
         self.assertEqual(FAKE_CLIENT_CALLS[0]["region_name"], "eu-west-2")
 
@@ -472,6 +471,22 @@ class TranscriptionLambdaTests(unittest.TestCase):
         second = self.module.handler_demarrer(self.make_s3_event(), None)
         self.assertEqual(first["outcomes"], ["demarre"])
         self.assertEqual(second["outcomes"], ["existant"])
+        self.assertEqual(len(FAKE_TRANSCRIBE_CLIENT.start_calls()), 1)
+
+    def test_start_proceeds_when_job_check_says_couldnt_be_found(self):
+        original_get = FAKE_TRANSCRIBE_CLIENT.get_transcription_job
+
+        def raising_get(TranscriptionJobName=None):
+            raise FakeClientError(
+                "BadRequestException", "The requested job couldn't be found."
+            )
+
+        FAKE_TRANSCRIBE_CLIENT.get_transcription_job = raising_get
+        try:
+            result = self.module.handler_demarrer(self.make_s3_event(), None)
+        finally:
+            FAKE_TRANSCRIBE_CLIENT.get_transcription_job = original_get
+        self.assertEqual(result["outcomes"], ["demarre"])
         self.assertEqual(len(FAKE_TRANSCRIBE_CLIENT.start_calls()), 1)
 
     def test_photo_event_is_ignored(self):
