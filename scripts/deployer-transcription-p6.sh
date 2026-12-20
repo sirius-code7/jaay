@@ -54,6 +54,94 @@ echo "Acces Transcribe confirme par la sonde."
 
 mkdir -p "$BUILD_DIR"
 
+echo "== Politiques IAM temporaires (build/) =="
+cat > "$BUILD_DIR/trust.json" <<'JSON'
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": {"Service": "lambda.amazonaws.com"},
+      "Action": "sts:AssumeRole"
+    }
+  ]
+}
+JSON
+cat > "$BUILD_DIR/policy-demarrage.json" <<JSON
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadDepositedVocalsOnly",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject"],
+      "Resource": [
+        "arn:aws:s3:::${BUCKET_NAME}/entrees/*/vocal.webm",
+        "arn:aws:s3:::${BUCKET_NAME}/entrees/*/vocal.m4a",
+        "arn:aws:s3:::${BUCKET_NAME}/entrees/*/vocal.mp3",
+        "arn:aws:s3:::${BUCKET_NAME}/entrees/*/vocal.ogg"
+      ]
+    },
+    {
+      "Sid": "StartTranscriptionJobs",
+      "Effect": "Allow",
+      "Action": [
+        "transcribe:StartTranscriptionJob",
+        "transcribe:GetTranscriptionJob"
+      ],
+      "Resource": ["*"]
+    },
+    {
+      "Sid": "WriteTranscriptionOutputs",
+      "Effect": "Allow",
+      "Action": ["s3:PutObject"],
+      "Resource": [
+        "arn:aws:s3:::${BUCKET_NAME}/*.json"
+      ]
+    }
+  ]
+}
+JSON
+cat > "$BUILD_DIR/policy-terminee.json" <<JSON
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadVocalsAndTranscriptsOnly",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject"],
+      "Resource": [
+        "arn:aws:s3:::${BUCKET_NAME}/entrees/*/vocal.webm",
+        "arn:aws:s3:::${BUCKET_NAME}/entrees/*/vocal.m4a",
+        "arn:aws:s3:::${BUCKET_NAME}/entrees/*/vocal.mp3",
+        "arn:aws:s3:::${BUCKET_NAME}/entrees/*/vocal.ogg",
+        "arn:aws:s3:::${BUCKET_NAME}/transcriptions/*/*.json",
+        "arn:aws:s3:::${BUCKET_NAME}/*.json"
+      ]
+    },
+    {
+      "Sid": "ReadTranscriptionJobs",
+      "Effect": "Allow",
+      "Action": ["transcribe:GetTranscriptionJob"],
+      "Resource": ["*"]
+    },
+    {
+      "Sid": "DraftsReadWriteByPk",
+      "Effect": "Allow",
+      "Action": ["dynamodb:GetItem", "dynamodb:UpdateItem"],
+      "Resource": ["${TABLE_ARN}"]
+    }
+  ]
+}
+JSON
+cat > "$BUILD_DIR/event-pattern.json" <<'JSON'
+{
+  "source": ["aws.transcribe"],
+  "detail-type": ["Transcribe Job State Change"],
+  "detail": {"JobStatus": ["COMPLETED", "FAILED"]}
+}
+JSON
+
 echo "== Ressources existantes Jaay (lecture seule) =="
 aws dynamodb describe-table \
   --table-name "$TABLE_NAME" --region "$REGION" \
@@ -120,15 +208,125 @@ assert_lambda_absent() {
     fail "Fonction deja existante, arret sans modification: $1"
   fi
 }
-assert_role_absent() {
-  if aws iam get-role --role-name "$1" >/dev/null 2>&1; then
-    fail "Role deja existant, arret sans modification: $1"
+STARTER_ROLE_EXISTANT=0
+COMPLETION_ROLE_EXISTANT=0
+verifier_role_absent_ou_conforme() {
+  local role="$1" inline_name="$2" expected_role_arn="$3" expected_description="$4" policy_file="$5"
+  local role_file="$BUILD_DIR/verify-role-$role.json"
+  local attached_file="$BUILD_DIR/verify-attached-$role.json"
+  local names_file="$BUILD_DIR/verify-inline-names-$role.json"
+  local inline_file="$BUILD_DIR/verify-inline-$role.json"
+  local err_file="$BUILD_DIR/verify-role-$role.err"
+  if ! aws iam get-role --role-name "$role" --query Role --output json > "$role_file" 2>"$err_file"; then
+    if grep -q 'NoSuchEntity' "$err_file"; then
+      echo "Role absent, creation normale prevue: $role"
+      return 0
+    fi
+    echo "BLOQUE: etat du role $role non verifiable:" >&2
+    cat "$err_file" >&2
+    exit 3
+  fi
+  aws iam list-attached-role-policies --role-name "$role" --output json > "$attached_file"
+  aws iam list-role-policies --role-name "$role" --output json > "$names_file"
+  if ! aws iam get-role-policy --role-name "$role" --policy-name "$inline_name" --query PolicyDocument --output json > "$inline_file" 2>"$err_file"; then
+    echo "BLOQUE: politique inline attendue $inline_name introuvable ou illisible sur $role:" >&2
+    cat "$err_file" >&2
+    exit 3
+  fi
+  EXPECTED_ROLE_NAME="$role" EXPECTED_ROLE_ARN="$expected_role_arn" \
+  EXPECTED_DESCRIPTION="$expected_description" EXPECTED_INLINE_NAME="$inline_name" \
+  POLICY_FILE="$policy_file" \
+  python3 - "$role_file" "$attached_file" "$names_file" "$inline_file" <<'PY'
+import json
+import os
+import sys
+from urllib.parse import unquote
+
+def load(path):
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+role = load(sys.argv[1])
+attached = load(sys.argv[2])
+names = load(sys.argv[3])
+inline = load(sys.argv[4])
+expected_policy = load(os.environ["POLICY_FILE"])
+raw_trust = role.get("AssumeRolePolicyDocument")
+if isinstance(raw_trust, dict):
+    trust = raw_trust
+elif isinstance(raw_trust, str):
+    try:
+        trust = json.loads(unquote(raw_trust))
+    except Exception:
+        trust = None
+else:
+    trust = None
+expected_trust = {
+    "Version": "2012-10-17",
+    "Statement": [
+        {
+            "Effect": "Allow",
+            "Principal": {"Service": "lambda.amazonaws.com"},
+            "Action": "sts:AssumeRole",
+        }
+    ],
+}
+attached_arns = {p.get("PolicyArn") for p in (attached.get("AttachedPolicies") or [])}
+checks = [
+    ("RoleName", role.get("RoleName"), os.environ["EXPECTED_ROLE_NAME"]),
+    ("Arn", role.get("Arn"), os.environ["EXPECTED_ROLE_ARN"]),
+    ("Description", role.get("Description"), os.environ["EXPECTED_DESCRIPTION"]),
+    ("AssumeRolePolicyDocument", trust, expected_trust),
+    ("AttachedPolicies", attached_arns, {"arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"}),
+    ("PolicyNames", names.get("PolicyNames") or [], [os.environ["EXPECTED_INLINE_NAME"]]),
+    ("PolicyDocument", inline, expected_policy),
+]
+errors = [f"{name}: {actual!r} != {expected!r}" for name, actual, expected in checks if actual != expected]
+if errors:
+    print(f"BLOQUE: role existant {os.environ['EXPECTED_ROLE_NAME']} different de la configuration Jaay attendue: " + "; ".join(errors), file=sys.stderr)
+    sys.exit(3)
+PY
+  if [[ "$role" == "$STARTER_ROLE" ]]; then
+    STARTER_ROLE_EXISTANT=1
+  else
+    COMPLETION_ROLE_EXISTANT=1
+  fi
+  echo "Role existant conforme, reutilise sans modification: $role"
+}
+
+VOCAB_OBJECT_EXISTANT=non
+verifier_objet_vocabulaire() {
+  local err_file="$BUILD_DIR/vocabulaire-get.err"
+  local existing_file="$BUILD_DIR/vocabulaire-existant.txt"
+  if aws s3api get-object \
+      --bucket "$BUCKET_NAME" --region "$REGION" \
+      --key "transcriptions/vocabulaire/${VOCABULARY_NAME}.txt" \
+      "$existing_file" --output json >/dev/null 2>"$err_file"; then
+    local sha_existant sha_genere
+    sha_existant="$(sha256sum "$existing_file" | awk '{print $1}')"
+    sha_genere="$(sha256sum "$VOCAB_TXT" | awk '{print $1}')"
+    [[ "$sha_existant" == "$sha_genere" ]] || fail "SHA-256 de l'objet vocabulaire S3 existant divergent (existant: $sha_existant, genere: $sha_genere); aucune reecriture"
+    VOCAB_OBJECT_EXISTANT=oui
+    echo "Objet vocabulaire S3 existant conforme (SHA-256 identique), reutilise sans reecriture."
+  else
+    if grep -Eq 'NoSuchKey|404' "$err_file"; then
+      VOCAB_OBJECT_EXISTANT=non
+      echo "Objet vocabulaire S3 absent, televersement prevu par le script."
+    else
+      echo "BLOQUE: objet vocabulaire S3 existant non verifiable:" >&2
+      cat "$err_file" >&2
+      exit 3
+    fi
   fi
 }
 assert_lambda_absent "$STARTER_FUNCTION"
 assert_lambda_absent "$COMPLETION_FUNCTION"
-assert_role_absent "$STARTER_ROLE"
-assert_role_absent "$COMPLETION_ROLE"
+verifier_role_absent_ou_conforme "$STARTER_ROLE" "Jaay-Transcription-Demarrage-P6" \
+  "arn:aws:iam::${ACCOUNT_ID}:role/${STARTER_ROLE}" \
+  "Jaay P6 demarrage transcription - vocaux uniquement" "$BUILD_DIR/policy-demarrage.json"
+verifier_role_absent_ou_conforme "$COMPLETION_ROLE" "Jaay-Transcription-Terminee-P6" \
+  "arn:aws:iam::${ACCOUNT_ID}:role/${COMPLETION_ROLE}" \
+  "Jaay P6 completion transcription - brouillons uniquement" "$BUILD_DIR/policy-terminee.json"
 if aws events describe-rule --name "$EVENT_RULE" --region "$REGION" >/dev/null 2>&1; then
   fail "Regle EventBridge deja existante, arret sans modification: $EVENT_RULE"
 fi
@@ -173,91 +371,19 @@ open(vocab_path, "w", encoding="utf-8", newline="\n").write("\n".join(dict.fromk
 print(f"Vocabulaire {vocab_path}: {len(terms)} termes")
 PY
 
-echo "== Politiques IAM temporaires (build/) =="
-cat > "$BUILD_DIR/trust.json" <<'JSON'
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Effect": "Allow",
-      "Principal": {"Service": "lambda.amazonaws.com"},
-      "Action": "sts:AssumeRole"
-    }
-  ]
-}
-JSON
-cat > "$BUILD_DIR/policy-demarrage.json" <<JSON
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Sid": "ReadDepositedVocalsOnly",
-      "Effect": "Allow",
-      "Action": ["s3:GetObject"],
-      "Resource": [
-        "arn:aws:s3:::${BUCKET_NAME}/entrees/*/vocal.webm",
-        "arn:aws:s3:::${BUCKET_NAME}/entrees/*/vocal.m4a",
-        "arn:aws:s3:::${BUCKET_NAME}/entrees/*/vocal.mp3",
-        "arn:aws:s3:::${BUCKET_NAME}/entrees/*/vocal.ogg"
-      ]
-    },
-    {
-      "Sid": "StartTranscriptionJobs",
-      "Effect": "Allow",
-      "Action": [
-        "transcribe:StartTranscriptionJob",
-        "transcribe:GetTranscriptionJob"
-      ],
-      "Resource": ["*"]
-    }
-  ]
-}
-JSON
-cat > "$BUILD_DIR/policy-terminee.json" <<JSON
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Sid": "ReadVocalsAndTranscriptsOnly",
-      "Effect": "Allow",
-      "Action": ["s3:GetObject"],
-      "Resource": [
-        "arn:aws:s3:::${BUCKET_NAME}/entrees/*/vocal.webm",
-        "arn:aws:s3:::${BUCKET_NAME}/entrees/*/vocal.m4a",
-        "arn:aws:s3:::${BUCKET_NAME}/entrees/*/vocal.mp3",
-        "arn:aws:s3:::${BUCKET_NAME}/entrees/*/vocal.ogg",
-        "arn:aws:s3:::${BUCKET_NAME}/transcriptions/*/*.json"
-      ]
-    },
-    {
-      "Sid": "ReadTranscriptionJobs",
-      "Effect": "Allow",
-      "Action": ["transcribe:GetTranscriptionJob"],
-      "Resource": ["*"]
-    },
-    {
-      "Sid": "DraftsReadWriteByPk",
-      "Effect": "Allow",
-      "Action": ["dynamodb:GetItem", "dynamodb:UpdateItem"],
-      "Resource": ["${TABLE_ARN}"]
-    }
-  ]
-}
-JSON
-cat > "$BUILD_DIR/event-pattern.json" <<'JSON'
-{
-  "source": ["aws.transcribe"],
-  "detail-type": ["Transcribe Job State Change"],
-  "detail": {"JobStatus": ["COMPLETED", "FAILED"]}
-}
-JSON
+# Politiques IAM temporaires: generees avant les controles (voir debut du script).
 
 echo "== Controles finaux en lecture seule juste avant la premiere creation =="
+verifier_objet_vocabulaire
 verifier_notification_p5
 assert_lambda_absent "$STARTER_FUNCTION"
 assert_lambda_absent "$COMPLETION_FUNCTION"
-assert_role_absent "$STARTER_ROLE"
-assert_role_absent "$COMPLETION_ROLE"
+verifier_role_absent_ou_conforme "$STARTER_ROLE" "Jaay-Transcription-Demarrage-P6" \
+  "arn:aws:iam::${ACCOUNT_ID}:role/${STARTER_ROLE}" \
+  "Jaay P6 demarrage transcription - vocaux uniquement" "$BUILD_DIR/policy-demarrage.json"
+verifier_role_absent_ou_conforme "$COMPLETION_ROLE" "Jaay-Transcription-Terminee-P6" \
+  "arn:aws:iam::${ACCOUNT_ID}:role/${COMPLETION_ROLE}" \
+  "Jaay P6 completion transcription - brouillons uniquement" "$BUILD_DIR/policy-terminee.json"
 if aws events describe-rule --name "$EVENT_RULE" --region "$REGION" >/dev/null 2>&1; then
   fail "Regle EventBridge deja existante, arret sans modification: $EVENT_RULE"
 fi
@@ -267,41 +393,51 @@ fi
 echo "Controles finaux conformes: premiere creation autorisee par le script."
 
 echo "== Roles IAM =="
-aws iam create-role \
-  --role-name "$STARTER_ROLE" \
-  --assume-role-policy-document "file://$BUILD_DIR/trust.json" \
-  --description "Jaay P6 demarrage transcription - vocaux uniquement" \
-  --output json >/dev/null
-aws iam attach-role-policy \
-  --role-name "$STARTER_ROLE" \
-  --policy-arn arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
-aws iam put-role-policy \
-  --role-name "$STARTER_ROLE" \
-  --policy-name Jaay-Transcription-Demarrage-P6 \
-  --policy-document "file://$BUILD_DIR/policy-demarrage.json"
+if [[ "$STARTER_ROLE_EXISTANT" == "1" ]]; then
+  echo "Reprise: role starter existant conforme, aucune creation ni modification IAM."
+else
+  aws iam create-role \
+    --role-name "$STARTER_ROLE" \
+    --assume-role-policy-document "file://$BUILD_DIR/trust.json" \
+    --description "Jaay P6 demarrage transcription - vocaux uniquement" \
+    --output json >/dev/null
+  aws iam attach-role-policy \
+    --role-name "$STARTER_ROLE" \
+    --policy-arn arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+  aws iam put-role-policy \
+    --role-name "$STARTER_ROLE" \
+    --policy-name Jaay-Transcription-Demarrage-P6 \
+    --policy-document "file://$BUILD_DIR/policy-demarrage.json"
+fi
 
-aws iam create-role \
-  --role-name "$COMPLETION_ROLE" \
-  --assume-role-policy-document "file://$BUILD_DIR/trust.json" \
-  --description "Jaay P6 completion transcription - brouillons uniquement" \
-  --output json >/dev/null
-aws iam attach-role-policy \
-  --role-name "$COMPLETION_ROLE" \
-  --policy-arn arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
-aws iam put-role-policy \
-  --role-name "$COMPLETION_ROLE" \
-  --policy-name Jaay-Transcription-Terminee-P6 \
-  --policy-document "file://$BUILD_DIR/policy-terminee.json"
+if [[ "$COMPLETION_ROLE_EXISTANT" == "1" ]]; then
+  echo "Reprise: role completion existant conforme, aucune creation ni modification IAM."
+else
+  aws iam create-role \
+    --role-name "$COMPLETION_ROLE" \
+    --assume-role-policy-document "file://$BUILD_DIR/trust.json" \
+    --description "Jaay P6 completion transcription - brouillons uniquement" \
+    --output json >/dev/null
+  aws iam attach-role-policy \
+    --role-name "$COMPLETION_ROLE" \
+    --policy-arn arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+  aws iam put-role-policy \
+    --role-name "$COMPLETION_ROLE" \
+    --policy-name Jaay-Transcription-Terminee-P6 \
+    --policy-document "file://$BUILD_DIR/policy-terminee.json"
+fi
 
 echo "== Vocabulaire personnalise =="
-aws s3api put-object \
-  --bucket "$BUCKET_NAME" --region "$REGION" \
-  --key "transcriptions/vocabulaire/${VOCABULARY_NAME}.txt" \
-  --body "$VOCAB_TXT" --output json >/dev/null
+verifier_objet_vocabulaire
+if [[ "$VOCAB_OBJECT_EXISTANT" == "non" ]]; then
+  aws s3api put-object \
+    --bucket "$BUCKET_NAME" --region "$REGION" \
+    --key "transcriptions/vocabulaire/${VOCABULARY_NAME}.txt" \
+    --body "$VOCAB_TXT" --output json >/dev/null
+fi
 aws transcribe create-vocabulary \
   --vocabulary-name "$VOCABULARY_NAME" \
   --language-code fr-FR \
-  --media-format txt \
   --vocabulary-file-uri "s3://${BUCKET_NAME}/transcriptions/vocabulaire/${VOCABULARY_NAME}.txt" \
   --region "$REGION" --output json
 

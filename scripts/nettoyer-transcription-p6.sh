@@ -316,6 +316,12 @@ expected_policies = {
                 "Action": ["transcribe:StartTranscriptionJob", "transcribe:GetTranscriptionJob"],
                 "Resource": ["*"],
             },
+            {
+                "Sid": "WriteTranscriptionOutputs",
+                "Effect": "Allow",
+                "Action": ["s3:PutObject"],
+                "Resource": [f"arn:aws:s3:::{bucket}/*.json"],
+            },
         ],
     },
     "Jaay-Transcription-Terminee-P6": {
@@ -325,7 +331,7 @@ expected_policies = {
                 "Sid": "ReadVocalsAndTranscriptsOnly",
                 "Effect": "Allow",
                 "Action": ["s3:GetObject"],
-                "Resource": vocal_resources + [f"arn:aws:s3:::{bucket}/transcriptions/*/*.json"],
+                "Resource": vocal_resources + [f"arn:aws:s3:::{bucket}/transcriptions/*/*.json", f"arn:aws:s3:::{bucket}/*.json"],
             },
             {
                 "Sid": "ReadTranscriptionJobs",
