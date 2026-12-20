@@ -1,7 +1,7 @@
 # P6 Transcribe — runbook CloudShell (préparation ML-8, rien n'est déployé)
 
-- **Statut au 20 décembre 2026 :** préparation locale uniquement. Aucune ressource AWS n'a été créée par ML-8.
-- **Blocage réel connu :** un appel réel antérieur à `aws transcribe list-transcription-jobs --region eu-west-2` a renvoyé `SubscriptionRequiredException` sur le forfait Free actuel. Tant que cet accès n'est pas disponible **sans passage au Paid**, le script de déploiement doit s'arrêter avant toute création. Aucun coût Transcribe n'est affirmé ni chiffré ici : l'éligibilité et les prix applicables doivent être lus et acceptés explicitement par l'opérateur avant de poser `CONFIRME_COUT_P6=oui`.
+- **Statut au 20 décembre 2026 :** accès Transcribe confirmé — compte `535961305607` en forfait `PAID`/`ACTIVE`, région `eu-west-2`, et `aws transcribe list-transcription-jobs --max-results 1` retourne une liste vide. Aucune ressource P6 n'a encore été créée par ML-8 ; le déploiement n'a pas été lancé.
+- **Blocage levé :** l'ancien blocage `SubscriptionRequiredException` (forfait Free) ne s'applique plus. Le script conserve néanmoins sa sonde en lecture seule et ses confirmations explicites : si l'accès redevient refusé, il s'arrête avant toute création. Aucun coût Transcribe n'est affirmé ni chiffré ici : les prix applicables doivent être lus et acceptés explicitement par l'opérateur avant de poser `CONFIRME_COUT_P6=oui`.
 - **Périmètre préservé :** le bucket, la table `jaay-produits`, les produits publiés et les fonctions P4/P5 ne sont jamais modifiés par ML-8. La notification S3 de P5 est lue intégralement puis fusionnée, jamais écrasée.
 - **Preuves P5 :** l'état déployé et testé de P5 est consigné séparément ; ce document ne le réécrit pas.
 
@@ -114,7 +114,7 @@ La ressource `"*"` des actions de jobs est celle des politiques préparées en M
 
 ## 4. Déploiement (uniquement lorsque Transcribe est accessible et le coût accepté)
 
-Le script refuse de créer quoi que ce soit tant que la sonde `list-transcription-jobs` échoue ou que les deux confirmations explicites ne sont pas posées. Les coûts applicables ne sont ni estimés ni garantis par le script : l'opérateur doit les avoir lus et acceptés au préalable pour le forfait actuel, sans aucun passage au Paid.
+Le script refuse de créer quoi que ce soit tant que la sonde `list-transcription-jobs` échoue ou que les deux confirmations explicites ne sont pas posées. Les coûts applicables ne sont ni estimés ni garantis par le script : l'opérateur doit les avoir lus et acceptés au préalable pour le forfait Paid/ACTIVE actuel (le script ne modifie pas le forfait).
 
 ```bash
 CONFIRME_COUT_P6=oui CONFIRME_DEPLOIEMENT_P6=oui bash scripts/deployer-transcription-p6.sh
