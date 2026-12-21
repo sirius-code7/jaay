@@ -159,6 +159,20 @@ Chaque décision est datée et justifiée. Une décision n'est jamais réécrite
   - Les formats `mp3`/`ogg` acceptés par le dépôt au palier 4 devront être confirmés côté Transcribe en ML-8 ; D-01 n'a vérifié que WebM, MP4 et M4A.
   - La description Bedrock (palier 7) lira `nom_propose`, `prix_propose`, `unite_propose`, `transcription_texte` et les étiquettes du palier 5, sans jamais publier avant validation humaine.
 
+## D-11 · Palier 7 : région d'inférence Bedrock séparable, quotas eu-west-2 non provisionnés
+
+- **Date :** 21 décembre 2026
+- **Statut :** validée pour l'architecture d'invocation ; quotas à re-vérifier après réinitialisation journalière et activation console en eu-west-2
+- **Contexte :** D-01 place toutes les ressources en `eu-west-2` et documentait Nova Lite disponible à Londres. Or, sur le compte `535961305607`, les trois quotas on-demand Nova Lite en `eu-west-2` (codes `L-70423BF8`, `L-45E0AD92`, `L-E386A278`) valent 0 et sont non ajustables (`Adjustable: false`, demande API refusée le 20 décembre 2026), alors que la documentation AWS indique un défaut de 4 000 000 tokens/minute en `eu-west-2` et 5 760 000 000 tokens/jour. Le profil européen `eu.amazon.nova-lite-v1:0` n'est pas proposé depuis Londres. Les appels réels du 21 décembre 2026 ont établi : `eu-west-2` local en throttling « Too many tokens per day » ; profils européens en `eu-west-1`/`eu-central-1` d'abord refusés pour « account currently being verified », puis en throttling tokens/jour après progression de la vérification ; un appel local Nova Lite en `us-east-1` réussi (16 tokens d'entrée, 15 de sortie, 31 au total, 2,82 s) avant épuisement du compteur journalier effectif du compte. Le formulaire hérité `put-use-case-for-model-access` ne concerne pas Nova et a été rejeté (`Invalid form data`).
+- **Décision :**
+  - La région d'inférence Bedrock est séparée de la région des ressources Jaay : le code lit `BEDROCK_REGION` (défaut : `AWS_REGION`, donc `eu-west-2`), sans changement de code pour basculer. Toutes les données Jaay (S3, DynamoDB, Lambda, Transcribe, Rekognition) restent en `eu-west-2` (D-01 inchangée pour les ressources).
+  - Ordre d'inférence retenu : d'abord le profil européen `eu.amazon.nova-lite-v1:0` appelé depuis `eu-west-1` (résidence d'inférence dans l'Union européenne, quotas cross-region provisionnés : 400 000 tokens/minute) dès que le compteur journalier le permet ; à défaut, le modèle local `amazon.nova-lite-v1:0` en `us-east-1` (seul appel réel réussi à ce jour) ; retour à `eu-west-2` dès que ses quotas y sont provisionnés.
+  - Les plafonds de tokens du code restent stricts (`maxTokens` 180 en description, 300 en assistant) et la consommation réelle est journalisée (`bedrock_usage`) pour le suivi de coût, l'alerte budgétaire de 10 $ restant la protection principale.
+- **Conséquences :**
+  - Le déploiement P7 devra créer le guardrail dans la région d'inférence effectivement retenue au moment du premier appel réel réussi, et documenter tout écart de résidence restant.
+  - La provision des quotas `eu-west-2` reste à obtenir par l'activation du modèle dans la console AWS Bedrock (région Londres) par le responsable du compte ; tant qu'elle n'est pas relue (> 0 via Service Quotas), aucun appel `eu-west-2` ne doit être présenté comme fonctionnel.
+  - Si le throttling persiste après réinitialisation journalière (00:00 UTC), l'escalade propre est l'adresse `aws-verification@amazon.com` indiquée par le service, avec l'identifiant du compte — pas de contournement par un autre service d'IA.
+
 ## Décisions en attente
 
 - Validation collective et culturelle de l'identité visuelle (voir D-05).
