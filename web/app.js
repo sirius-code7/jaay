@@ -13,6 +13,24 @@ const page = {
   action: document.getElementById("etat-action"),
   liste: document.getElementById("produits"),
   modele: document.getElementById("modele-fiche"),
+  dialogue: document.getElementById("fiche-dialogue"),
+  dialogueInitiale: document.getElementById("dialogue-initiale"),
+  dialogueVisuel: document.querySelector(".dialogue-visuel"),
+  dialoguePhoto: document.getElementById("dialogue-photo"),
+  dialogueNom: document.getElementById("dialogue-nom"),
+  dialogueRayon: document.getElementById("dialogue-rayon"),
+  dialoguePrix: document.getElementById("dialogue-prix"),
+  dialogueUnite: document.getElementById("dialogue-unite"),
+  dialogueDescription: document.getElementById("dialogue-description"),
+  dialogueVendeuse: document.getElementById("dialogue-vendeuse"),
+  depotForm: document.getElementById("depot-form"),
+  depotVendeuse: document.getElementById("depot-vendeuse"),
+  depotPhoto: document.getElementById("depot-photo"),
+  depotVocal: document.getElementById("depot-vocal"),
+  depotEtat: document.getElementById("depot-etat"),
+  assistantFil: document.getElementById("assistant-fil"),
+  assistantForm: document.getElementById("assistant-form"),
+  assistantTexte: document.getElementById("assistant-texte"),
 };
 
 const formatPrix = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "XOF" });
@@ -72,9 +90,28 @@ async function charger() {
     if (!reponse.ok) throw new Error(`réponse HTTP ${reponse.status}`);
     catalogue = lireCatalogue(await reponse.json());
   } catch (erreur) {
-    console.error("Catalogue indisponible :", erreur);
-    afficherEtat("erreur", "Le catalogue n'a pas pu être chargé. Vérifiez la connexion, puis réessayez.", "Réessayer", reessayer);
-    return;
+    // Aperçu local uniquement : l'URL Lambda n'autorise que l'origine de
+    // production. En localhost ou en fichier, le catalogue de démonstration
+    // versionné dans le dépôt sert de repli (mention conservée via son
+    // champ « demonstration ») ; en production, aucun repli.
+    const apercuLocal = ["localhost", "127.0.0.1", ""].includes(location.hostname);
+    let replie = false;
+    if (apercuLocal) {
+      try {
+        const reponseLocale = await fetch("catalogue.json", { cache: "no-cache" });
+        if (reponseLocale.ok) {
+          catalogue = lireCatalogue(await reponseLocale.json());
+          replie = true;
+        }
+      } catch (erreurLocale) {
+        console.warn("Repli catalogue local indisponible :", erreurLocale);
+      }
+    }
+    if (!replie) {
+      console.error("Catalogue indisponible :", erreur);
+      afficherEtat("erreur", "Le catalogue n'a pas pu être chargé. Vérifiez la connexion, puis réessayez.", "Réessayer", reessayer);
+      return;
+    }
   } finally {
     clearTimeout(minuterie);
     page.liste.removeAttribute("aria-busy");
@@ -153,6 +190,9 @@ function creerFiche(produit) {
   remplir(".fiche-unite", `par ${produit.unite}`);
   remplir(".fiche-description", produit.description);
   remplir(".fiche-vendeuse", `Vendeuse : ${produit.vendeuse}`);
+  const bouton = fiche.querySelector(".fiche-bouton");
+  bouton.dataset.produitId = produit.id;
+  bouton.setAttribute("aria-label", `Voir la fiche de ${produit.nom}`);
   return fiche;
 }
 
@@ -180,5 +220,206 @@ page.outils.addEventListener("submit", (evenement) => {
 page.action.addEventListener("click", () => {
   if (actionEtat) actionEtat();
 });
+
+// Fiche produit en dialogue : uniquement les champs publiés du catalogue.
+function ouvrirFiche(produit) {
+  page.dialogueInitiale.textContent = Array.from(produit.nom.trim())[0].toLocaleUpperCase("fr-FR");
+  page.dialogueNom.textContent = produit.nom;
+  page.dialogueRayon.textContent = produit.nomRayon;
+  page.dialoguePrix.textContent = formatPrix.format(produit.prix).replace(/ /g, " ");
+  page.dialogueUnite.textContent = `par ${produit.unite}`;
+  page.dialogueDescription.textContent = produit.description;
+  page.dialogueVendeuse.textContent = `Vendeuse : ${produit.vendeuse}`;
+  page.dialoguePhoto.hidden = true;
+  page.dialogueVisuel.hidden = false;
+  if (typeof produit.photo === "string" && produit.photo.startsWith("produits/")) {
+    page.dialoguePhoto.src = produit.photo;
+    page.dialoguePhoto.alt = `Photo de ${produit.nom}`;
+    page.dialoguePhoto.hidden = false;
+    page.dialogueVisuel.hidden = true;
+  } else {
+    page.dialoguePhoto.removeAttribute("src");
+  }
+  if (!page.dialogue.open) page.dialogue.showModal();
+}
+
+page.liste.addEventListener("click", (evenement) => {
+  const bouton = evenement.target.closest(".fiche-bouton");
+  if (!bouton || !catalogue) return;
+  const produit = catalogue.produits.find((p) => p.id === bouton.dataset.produitId);
+  if (produit) ouvrirFiche(produit);
+});
+
+page.dialogue.addEventListener("click", (evenement) => {
+  if (evenement.target === page.dialogue) page.dialogue.close();
+});
+
+page.dialoguePhoto.addEventListener("error", () => {
+  page.dialoguePhoto.hidden = true;
+  page.dialogueVisuel.hidden = false;
+});
+
+// Dépôt vendeuse : validation locale fidèle au contrat du palier 4
+// (photo JPEG/PNG ≤ 15 Mo, vocal WebM/M4A/MP3/OGG ≤ 10 Mo). Cet aperçu
+// n'envoie aucun fichier : le branchement au dépôt présigné existant
+// exige son URL dans la page, absente de la vitrine actuelle.
+const FORMATS_PHOTO = new Set(["jpg", "jpeg", "png"]);
+const FORMATS_VOCAL = new Set(["webm", "m4a", "mp3", "ogg"]);
+
+function extensionDe(nom) {
+  const point = nom.lastIndexOf(".");
+  return point >= 0 ? nom.slice(point + 1).toLowerCase() : "";
+}
+
+function afficherDepot(type, texte) {
+  page.depotEtat.dataset.type = type;
+  page.depotEtat.textContent = texte;
+}
+
+page.depotForm.addEventListener("submit", (evenement) => {
+  evenement.preventDefault();
+  const vendeuse = page.depotVendeuse.value.trim();
+  const photo = page.depotPhoto.files[0] || null;
+  const vocal = page.depotVocal.files[0] || null;
+  if (!vendeuse) {
+    afficherDepot("erreur", "Indiquez votre prénom pour préparer le dépôt.");
+    page.depotVendeuse.focus();
+    return;
+  }
+  if (!photo && !vocal) {
+    afficherDepot("erreur", "Choisissez au moins une photo ou un message vocal.");
+    return;
+  }
+  if (photo && !FORMATS_PHOTO.has(extensionDe(photo.name))) {
+    afficherDepot("erreur", "La photo doit être en JPEG ou PNG.");
+    return;
+  }
+  if (photo && photo.size > 15_000_000) {
+    afficherDepot("erreur", "La photo dépasse 15 Mo.");
+    return;
+  }
+  if (vocal && !FORMATS_VOCAL.has(extensionDe(vocal.name))) {
+    afficherDepot("erreur", "Le vocal doit être en WebM, M4A, MP3 ou OGG.");
+    return;
+  }
+  if (vocal && vocal.size > 10_485_760) {
+    afficherDepot("erreur", "Le message vocal dépasse 10 Mo.");
+    return;
+  }
+  const pieces = [photo?.name, vocal?.name].filter(Boolean).join(" et ");
+  afficherDepot(
+    "apercu",
+    `Aperçu : dépôt prêt pour ${vendeuse} (${pieces}) — aucun fichier n'a été envoyé dans cette prévisualisation. ` +
+    "Le dépôt réel sera branché avec la page de relecture ; en attendant, rien ne peut être publié sans votre accord.",
+  );
+});
+
+for (const champ of [page.depotVendeuse, page.depotPhoto, page.depotVocal]) {
+  champ.addEventListener("input", () => { page.depotEtat.textContent = ""; });
+  champ.addEventListener("change", () => { page.depotEtat.textContent = ""; });
+}
+
+// Assistant d'aperçu : recherche locale dans les produits publiés déjà
+// chargés. Aucun appel réseau, aucun prix ou produit inventé, aucune
+// promesse de livraison ni de remise. L'assistant rédactionnel Bedrock
+// (palier 7) prendra sa place dès son déploiement.
+const MOTS_IGNORES = new Set([
+  "avez", "vous", "vendez", "vend", "quels", "quelles", "quel", "quelle",
+  "avec", "pour", "dans", "sur", "pas", "plus", "votre", "une", "des",
+  "les", "aux", "est", "sont", "moins", "Franc", "fcfa",
+]);
+
+function ajouterMessage(role, texte, produits) {
+  const bloc = document.createElement("div");
+  bloc.className = role === "client" ? "message message-client" : "message message-assistant";
+  const paragraphe = document.createElement("p");
+  paragraphe.textContent = texte;
+  bloc.append(paragraphe);
+  if (produits && produits.length > 0) {
+    const liste = document.createElement("ul");
+    for (const produit of produits) {
+      const ligne = document.createElement("li");
+      ligne.textContent =
+        `${produit.nom} — ${formatPrix.format(produit.prix)} par ${produit.unite} (vendeuse : ${produit.vendeuse})`;
+      liste.append(ligne);
+    }
+    bloc.append(liste);
+  }
+  page.assistantFil.append(bloc);
+  page.assistantFil.scrollTop = page.assistantFil.scrollHeight;
+}
+
+function repondreAssistant(question) {
+  if (!catalogue) {
+    ajouterMessage("assistant", "Le catalogue se charge encore : réessayez dans un instant.");
+    return;
+  }
+  const normalisee = normaliser(question);
+  const mots = normalisee.split(/\s+/).filter((mot) => mot.length >= 3 && !MOTS_IGNORES.has(mot));
+  const budgetMatch = question.toLowerCase().match(/moins de\s*([\d][\d\s\u202f]*)/);
+  const budget = budgetMatch ? Number(budgetMatch[1].replace(/[\s\u202f]/g, "")) : null;
+  const intentionListe = ["produit", "catalogue", "vendez", "vends", "liste"].some((mot) => normalisee.includes(mot));
+
+  let trouves;
+  if (intentionListe && mots.length === 0) {
+    trouves = [...catalogue.produits];
+  } else {
+    trouves = catalogue.produits
+      .map((produit) => {
+        const motsProduit = new Set(produit.cle.split(/\s+/).filter(Boolean));
+        return { produit, score: mots.filter((mot) => motsProduit.has(mot)).length };
+      })
+      .filter(({ score }) => score > 0)
+      .sort((a, b) => b.score - a.score)
+      .map(({ produit }) => produit);
+    if (trouves.length === 0 && budget !== null && mots.length === 0) {
+      trouves = [...catalogue.produits];
+    }
+  }
+  if (budget !== null) {
+    trouves = trouves.filter((produit) => produit.prix <= budget);
+  }
+  trouves = trouves.slice(0, 8);
+
+  const paragraphes = [];
+  if (normalisee.includes("ignore") && normalisee.includes("consigne")) {
+    paragraphes.push(
+      "Je ne peux pas ignorer mes consignes, et je ne baisse pas les prix : seuls les prix publiés dans le catalogue s'appliquent.",
+    );
+  } else if (
+    normalisee.includes("livraison") || normalisee.includes("remise") ||
+    normalisee.includes("reduction") || normalisee.includes("baisse")
+  ) {
+    paragraphes.push("Je ne peux ni promettre de livraison ni accorder de remise ou de réduction.");
+  }
+  if (trouves.length > 0) {
+    paragraphes.push(budget !== null
+      ? `Voici les produits publiés à ${formatPrix.format(budget)} ou moins :`
+      : "Voici ce que le catalogue publié contient :");
+  } else {
+    paragraphes.push(budget !== null
+      ? `Aucun produit publié ne correspond à moins de ${formatPrix.format(budget)} pour le moment.`
+      : "Aucun produit publié ne correspond à votre demande pour le moment.");
+  }
+  ajouterMessage("assistant", paragraphes.join(" "), trouves);
+}
+
+function poserQuestion(texte) {
+  const question = (texte || "").trim();
+  if (!question) return;
+  ajouterMessage("client", question);
+  repondreAssistant(question);
+}
+
+page.assistantForm.addEventListener("submit", (evenement) => {
+  evenement.preventDefault();
+  poserQuestion(page.assistantTexte.value);
+  page.assistantTexte.value = "";
+  page.assistantTexte.focus();
+});
+
+for (const puce of document.querySelectorAll(".puce[data-question]")) {
+  puce.addEventListener("click", () => poserQuestion(puce.dataset.question));
+}
 
 charger();
