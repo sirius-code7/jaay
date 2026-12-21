@@ -18,10 +18,12 @@ import logging
 import os
 import re
 import unicodedata
+import urllib.error
+import urllib.request
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
-from urllib.parse import unquote, unquote_plus
+from urllib.parse import unquote, unquote_plus, urlparse
 
 import boto3
 from boto3.dynamodb.conditions import Attr
@@ -58,6 +60,7 @@ _DEFAULT_REGION = "eu-west-2"
 _DEFAULT_VOCABULARY_NAME = "jaay-vocabulaire-fr"
 _LANGUAGE_CODE = "fr-FR"
 _MAX_AUDIO_BYTES = 10_485_760
+_MAX_TRANSCRIPT_BYTES = 10_485_760
 
 _EXTENSION_FORMATS = {
     "webm": "webm",
@@ -282,6 +285,114 @@ def _parse_s3_uri(uri):
     return bucket, unquote(key)
 
 
+def _transcript_location(uri, depot_id, job_name):
+    """Accepte uniquement les sorties attendues liees a ce job.
+
+    - s3://<bucket Jaay>/transcriptions/<depot_id>/<job_name>.json
+    - HTTPS S3 du bucket Jaay (path-style ou virtual-hosted, region
+      eu-west-2) vers la meme cle exacte, convertie en localisation S3
+    - https://s3.eu-west-2.amazonaws.com/aws-transcribe-eu-west-2-prod/
+      <compte>/<job_name>/<identifiant>/asrOutput.json (bucket gere,
+      jobs demarres sans OutputBucketName)
+    Toute autre forme (bucket etranger, autre prefixe, autre fichier,
+    http, identifiants dans l'URL, fragment) est refusee.
+    """
+    if not isinstance(uri, str) or not uri:
+        return None
+    expected_key = f"transcriptions/{depot_id}/{job_name}.json"
+    if uri.startswith("s3://"):
+        parsed = _parse_s3_uri(uri)
+        if parsed is None:
+            return None
+        bucket, key = parsed
+        if bucket != _bucket_name() or key != expected_key:
+            return None
+        return ("s3", bucket, key)
+    if uri.startswith("https://"):
+        jaay_location = _jaay_https_s3_location(uri, expected_key)
+        if jaay_location is not None:
+            return jaay_location
+        if _is_allowed_transcript_url(uri, job_name):
+            return ("https", uri)
+        return None
+    return None
+
+
+def _jaay_https_s3_location(uri, expected_key):
+    """Convertit une URL HTTPS S3 du bucket Jaay en localisation controlee.
+
+    Formes acceptees, uniquement avec la cle exacte attendue :
+    - https://s3.eu-west-2.amazonaws.com/<bucket Jaay>/<cle>
+    - https://<bucket Jaay>.s3.eu-west-2.amazonaws.com/<cle>
+    La localisation retournee est lue via GetObject, jamais en HTTP.
+    """
+    try:
+        parsed = urlparse(uri)
+        port = parsed.port
+    except ValueError:
+        return None
+    if parsed.username or parsed.password or parsed.fragment:
+        return None
+    if port is not None and port != 443:
+        return None
+    bucket = _bucket_name()
+    host = (parsed.hostname or "").lower()
+    path = unquote(parsed.path or "")
+    if host == "s3.eu-west-2.amazonaws.com":
+        parts = path.lstrip("/").split("/", 1)
+        if len(parts) == 2 and parts[0] == bucket and parts[1] == expected_key:
+            return ("s3", bucket, expected_key)
+        return None
+    if host == f"{bucket}.s3.eu-west-2.amazonaws.com" and path == f"/{expected_key}":
+        return ("s3", bucket, expected_key)
+    return None
+
+
+def _is_allowed_transcript_url(uri, job_name):
+    """Forme exacte des sorties gerees observees pour un job sans bucket.
+
+    https://s3.eu-west-2.amazonaws.com/aws-transcribe-eu-west-2-prod/
+        <compte>/&lt;job&gt;/&lt;identifiant&gt;/asrOutput.json
+    (parametres de requete d'une URI temporaire toleres).
+    """
+    if not isinstance(uri, str) or not uri.startswith("https://"):
+        return False
+    try:
+        parsed = urlparse(uri)
+        port = parsed.port
+    except ValueError:
+        return False
+    if parsed.username or parsed.password or parsed.fragment:
+        return False
+    if port is not None and port != 443:
+        return False
+    if (parsed.hostname or "").lower() != "s3.eu-west-2.amazonaws.com":
+        return False
+    parts = unquote(parsed.path or "").lstrip("/").split("/")
+    return (
+        len(parts) == 5
+        and parts[0] == "aws-transcribe-eu-west-2-prod"
+        and parts[1] == "535961305607"
+        and parts[2] == job_name
+        and re.fullmatch(r"[A-Za-z0-9_-]+", parts[3] or "") is not None
+        and parts[4] == "asrOutput.json"
+    )
+
+
+class _TranscriptRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse toute redirection hors des URLs de transcript autorisees."""
+
+    def __init__(self, depot_id, job_name):
+        super().__init__()
+        self._depot_id = depot_id
+        self._job_name = job_name
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not _is_allowed_transcript_url(newurl, self._job_name):
+            raise _IllisibleTranscript("Redirection transcript refusee")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _candidate_from_record(record):
     if not isinstance(record, dict):
         return None
@@ -436,6 +547,7 @@ def _demarrer_pour_record(record):
             "MediaFileUri": f"s3://{candidate['bucket']}/{candidate['key']}"
         },
         "OutputBucketName": candidate["bucket"],
+        "OutputKey": f"transcriptions/{candidate['depot_id']}/{job_name}.json",
     }
     vocabulary = _vocabulary_name()
     if vocabulary:
@@ -894,31 +1006,49 @@ def _write_transcription(candidate, object_info, job_name, decision):
     return True
 
 
-def _read_transcript_text(bucket, key):
-    try:
-        response = _get_s3_client().get_object(Bucket=bucket, Key=key)
-    except Exception as exc:
-        if _is_no_such_key(exc):
-            raise _IllisibleTranscript("Transcript absent") from exc
-        raise
+def _read_transcript_bytes(location, depot_id, job_name):
+    if location[0] == "s3":
+        _, bucket, key = location
+        try:
+            response = _get_s3_client().get_object(Bucket=bucket, Key=key)
+        except Exception as exc:
+            if _is_no_such_key(exc):
+                raise _IllisibleTranscript("Transcript absent") from exc
+            raise
+        if not isinstance(response, dict):
+            raise _IllisibleTranscript("Reponse S3 transcript inattendue")
+        body = response.get("Body")
+        try:
+            raw = body.read(_MAX_TRANSCRIPT_BYTES + 1) if body is not None else b""
+        finally:
+            _close_body(body)
+    else:
+        handler = _TranscriptRedirectHandler(depot_id, job_name)
+        try:
+            response = urllib.request.build_opener(handler).open(location[1], timeout=30)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                raise _IllisibleTranscript("Transcript HTTPS absent") from exc
+            raise
+        try:
+            raw = response.read(_MAX_TRANSCRIPT_BYTES + 1)
+        finally:
+            _close_body(response)
+    if isinstance(raw, str):
+        raw = raw.encode("utf-8")
+    if not isinstance(raw, (bytes, bytearray)):
+        raise _IllisibleTranscript("Corps de transcript inexploitable")
+    if len(raw) > _MAX_TRANSCRIPT_BYTES:
+        raise _IllisibleTranscript("Transcript trop volumineux")
+    return bytes(raw)
 
-    if not isinstance(response, dict):
-        raise _IllisibleTranscript("Reponse S3 transcript inattendue")
 
-    body = response.get("Body")
+def _read_transcript_text(location, depot_id, job_name):
+    raw = _read_transcript_bytes(location, depot_id, job_name)
     try:
-        raw = body.read() if body is not None else b""
-        if isinstance(raw, str):
-            raw = raw.encode("utf-8")
-        if not isinstance(raw, (bytes, bytearray)):
-            raise _IllisibleTranscript("Corps de transcript inexploitable")
-        document = json.loads(bytes(raw).decode("utf-8"))
-    except _IllisibleTranscript:
-        raise
+        document = json.loads(raw.decode("utf-8"))
     except Exception as exc:
         raise _IllisibleTranscript("Transcript JSON illisible") from exc
-    finally:
-        _close_body(body)
 
     text = _transcript_text(document).strip()
     if not text:
@@ -988,8 +1118,10 @@ def _traiter_completion(job_name):
         }
     else:
         transcript = job.get("Transcript") if isinstance(job.get("Transcript"), dict) else {}
-        parsed = _parse_s3_uri(transcript.get("TranscriptFileUri"))
-        if parsed is None:
+        location = _transcript_location(
+            transcript.get("TranscriptFileUri"), candidate["depot_id"], job_name
+        )
+        if location is None:
             decision = {
                 "transcription_statut": "illisible",
                 "transcription_texte": None,
@@ -998,7 +1130,7 @@ def _traiter_completion(job_name):
             }
         else:
             try:
-                text = _read_transcript_text(parsed[0], parsed[1])
+                text = _read_transcript_text(location, candidate["depot_id"], job_name)
             except _IllisibleTranscript:
                 decision = {
                     "transcription_statut": "illisible",

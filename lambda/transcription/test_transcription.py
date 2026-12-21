@@ -365,7 +365,7 @@ class TranscriptionLambdaTests(unittest.TestCase):
         self.assertEqual(result["outcomes"], ["demarre"])
         return FAKE_TRANSCRIBE_CLIENT.start_calls()[-1]["TranscriptionJobName"]
 
-    def finish_job(self, job_name, text=None, status="COMPLETED", failure=None, raw=None):
+    def finish_job(self, job_name, text=None, status="COMPLETED", failure=None, raw=None, transcript_uri=None, write_object=True):
         job = FAKE_TRANSCRIBE_CLIENT.jobs[job_name]
         job["TranscriptionJobStatus"] = status
         if failure:
@@ -378,15 +378,16 @@ class TranscriptionLambdaTests(unittest.TestCase):
                 body = json.dumps(
                     {"results": {"transcripts": [{"transcript": text or ""}]}}
                 ).encode("utf-8")
-            FAKE_S3_CLIENT.objects[key] = {
-                "etag": "etag-transcript",
-                "content_type": "application/json",
-                "size": len(body),
-                "body": body,
-                "last_modified": MODIF,
-                "metadata": {},
-            }
-            job["Transcript"] = {"TranscriptFileUri": f"s3://{BUCKET}/{key}"}
+            if write_object:
+                FAKE_S3_CLIENT.objects[key] = {
+                    "etag": "etag-transcript",
+                    "content_type": "application/json",
+                    "size": len(body),
+                    "body": body,
+                    "last_modified": MODIF,
+                    "metadata": {},
+                }
+            job["Transcript"] = {"TranscriptFileUri": transcript_uri or f"s3://{BUCKET}/{key}"}
         return self.module.handler_termine(self.make_completion_event(job_name), None)
 
     # --- Extraction pure ---
@@ -463,8 +464,28 @@ class TranscriptionLambdaTests(unittest.TestCase):
         )
         self.assertEqual(params["OutputBucketName"], BUCKET)
         self.assertNotIn("OutputKeyPrefix", params)
+        self.assertEqual(
+            params["OutputKey"],
+            f"transcriptions/{DEPOT_ID}/{params['TranscriptionJobName']}.json",
+        )
         self.assertTrue(params["TranscriptionJobName"].startswith(f"jaay-{DEPOT_ID}-"))
         self.assertEqual(FAKE_CLIENT_CALLS[0]["region_name"], "eu-west-2")
+
+    def test_start_transcription_job_exact_arguments(self):
+        job_name = self.start_job()
+        params = FAKE_TRANSCRIBE_CLIENT.start_calls()[-1]
+        self.assertEqual(
+            params,
+            {
+                "TranscriptionJobName": job_name,
+                "LanguageCode": "fr-FR",
+                "MediaFormat": "webm",
+                "Media": {"MediaFileUri": f"s3://{BUCKET}/{VOCAL_KEY}"},
+                "OutputBucketName": BUCKET,
+                "OutputKey": f"transcriptions/{DEPOT_ID}/{job_name}.json",
+                "Settings": {"VocabularyName": "jaay-vocabulaire-fr"},
+            },
+        )
 
     def test_duplicate_start_returns_existant_without_second_start(self):
         first = self.module.handler_demarrer(self.make_s3_event(), None)
@@ -608,6 +629,180 @@ class TranscriptionLambdaTests(unittest.TestCase):
         self.assertEqual(item["transcription_statut"], "illisible")
         self.assertNotIn("transcription_texte", item)
         self.assertNotIn("prix_propose", item)
+
+    def test_https_managed_transcript_is_accepted(self):
+        job_name = self.start_job()
+
+        class FakeHttpResponse:
+            def read(self, size=-1):
+                return json.dumps(
+                    {"results": {"transcripts": [{"transcript": "Mangues, mille francs le kilo"}]}}
+                ).encode("utf-8")
+
+            def close(self):
+                pass
+
+        class FakeOpener:
+            def open(self, url, timeout=None):
+                return FakeHttpResponse()
+
+        original_build_opener = self.module.urllib.request.build_opener
+        self.module.urllib.request.build_opener = lambda handler: FakeOpener()
+        try:
+            uri = (
+                "https://s3.eu-west-2.amazonaws.com/aws-transcribe-eu-west-2-prod"
+                f"/535961305607/{job_name}/abc123XYZ_9/asrOutput.json"
+            )
+            result = self.finish_job(job_name, transcript_uri=uri, write_object=False)
+        finally:
+            self.module.urllib.request.build_opener = original_build_opener
+        self.assertEqual(result["outcome"], "ecrit")
+        item = FAKE_TABLE.items[DEPOT_ID]
+        self.assertEqual(item["transcription_statut"], "terminee")
+        self.assertEqual(item["prix_propose"], 1000)
+        self.assertEqual(item["unite_propose"], "kilo")
+
+    def test_transcript_location_strict_patterns(self):
+        job = "jaay-test-job"
+        valid = (
+            "https://s3.eu-west-2.amazonaws.com/aws-transcribe-eu-west-2-prod"
+            f"/535961305607/{job}/abc123XYZ_9/asrOutput.json"
+        )
+        self.assertIsNotNone(self.module._transcript_location(valid, DEPOT_ID, job))
+        rejected = [
+            valid.replace("535961305607", "999999999999"),
+            valid.replace("s3.eu-west-2.amazonaws.com", "s3.us-east-1.amazonaws.com"),
+            valid.replace("aws-transcribe-eu-west-2-prod", "autre-bucket"),
+            valid.replace(job, "jaay-autre-job"),
+            valid.replace("/asrOutput.json", "/extra/asrOutput.json"),
+            valid.replace(f"/{job}/abc123XYZ_9/", f"/{job}/"),
+            valid.replace("asrOutput.json", "transcript.json"),
+            valid.replace("https://s3.eu-west-2.amazonaws.com", "https://s3.eu-west-2.amazonaws.com:8443"),
+            valid.replace("https://", "http://"),
+            valid.replace("https://s3.eu-west-2.amazonaws.com", "https://user@s3.eu-west-2.amazonaws.com"),
+            valid + "#fragment",
+        ]
+        for uri in rejected:
+            with self.subTest(uri=uri):
+                self.assertIsNone(self.module._transcript_location(uri, DEPOT_ID, job))
+
+    def test_https_redirect_to_foreign_host_is_rejected(self):
+        job = "jaay-test-job"
+        handler = self.module._TranscriptRedirectHandler(DEPOT_ID, job)
+        request = self.module.urllib.request.Request(
+            "https://s3.eu-west-2.amazonaws.com/aws-transcribe-eu-west-2-prod"
+            f"/535961305607/{job}/abc123/asrOutput.json"
+        )
+        with self.assertRaises(self.module._IllisibleTranscript):
+            handler.redirect_request(
+                request, None, 302, "Found", {}, f"https://evil.example.com/{job}.json"
+            )
+
+    def test_s3_transcript_over_limit_is_illisible(self):
+        job_name = self.start_job()
+        result = self.finish_job(job_name, raw=b"x" * (10_485_760 + 1))
+        self.assertEqual(result["outcome"], "ecrit")
+        self.assertEqual(FAKE_TABLE.items[DEPOT_ID]["transcription_statut"], "illisible")
+
+    def test_https_foreign_host_is_rejected_without_fetch(self):
+        job_name = self.start_job()
+        calls = []
+
+        def recording_build_opener(handler):
+            calls.append(handler)
+            raise AssertionError("build_opener ne doit pas etre appele pour un hote etranger")
+
+        original_build_opener = self.module.urllib.request.build_opener
+        self.module.urllib.request.build_opener = recording_build_opener
+        try:
+            uri = f"https://evil.example.com/{job_name}.json"
+            result = self.finish_job(job_name, transcript_uri=uri, write_object=False)
+        finally:
+            self.module.urllib.request.build_opener = original_build_opener
+        self.assertEqual(FAKE_TABLE.items[DEPOT_ID]["transcription_statut"], "illisible")
+        self.assertEqual(calls, [])
+
+    def test_s3_foreign_bucket_transcript_is_rejected(self):
+        job_name = self.start_job()
+        uri = f"s3://autre-bucket/transcriptions/{DEPOT_ID}/{job_name}.json"
+        self.finish_job(job_name, transcript_uri=uri, write_object=False)
+        self.assertEqual(FAKE_TABLE.items[DEPOT_ID]["transcription_statut"], "illisible")
+
+    def test_s3_forbidden_prefix_transcript_is_rejected(self):
+        job_name = self.start_job()
+        uri = f"s3://{BUCKET}/autre/{job_name}.json"
+        self.finish_job(job_name, transcript_uri=uri, write_object=False)
+        self.assertEqual(FAKE_TABLE.items[DEPOT_ID]["transcription_statut"], "illisible")
+
+    def test_s3_root_transcript_is_rejected(self):
+        job_name = self.start_job()
+        uri = f"s3://{BUCKET}/{job_name}.json"
+        self.finish_job(job_name, transcript_uri=uri, write_object=False)
+        self.assertEqual(FAKE_TABLE.items[DEPOT_ID]["transcription_statut"], "illisible")
+
+    def test_missing_transcript_object_is_illisible(self):
+        job_name = self.start_job()
+        uri = f"s3://{BUCKET}/transcriptions/{DEPOT_ID}/{job_name}.json"
+        self.finish_job(job_name, transcript_uri=uri, write_object=False)
+        self.assertEqual(FAKE_TABLE.items[DEPOT_ID]["transcription_statut"], "illisible")
+
+    def test_transcript_location_jaay_https_forms(self):
+        job = "jaay-test-job"
+        expected_key = f"transcriptions/{DEPOT_ID}/{job}.json"
+        expected = ("s3", BUCKET, expected_key)
+        forms = [
+            f"s3://{BUCKET}/{expected_key}",
+            f"https://s3.eu-west-2.amazonaws.com/{BUCKET}/{expected_key}",
+            f"https://{BUCKET}.s3.eu-west-2.amazonaws.com/{expected_key}",
+        ]
+        for uri in forms:
+            with self.subTest(uri=uri):
+                self.assertEqual(
+                    self.module._transcript_location(uri, DEPOT_ID, job), expected
+                )
+        rejected = [
+            f"https://s3.eu-west-2.amazonaws.com/autre-bucket/{expected_key}",
+            f"https://autre-bucket.s3.eu-west-2.amazonaws.com/{expected_key}",
+            f"https://{BUCKET}.s3.us-east-1.amazonaws.com/{expected_key}",
+            f"https://{BUCKET}.s3.eu-west-2.amazonaws.com/autre/{job}.json",
+            f"https://{BUCKET}.s3.eu-west-2.amazonaws.com:8443/{expected_key}",
+            f"https://s3.eu-west-2.amazonaws.com/{BUCKET}/{expected_key}#fragment",
+        ]
+        for uri in rejected:
+            with self.subTest(uri=uri):
+                self.assertIsNone(self.module._transcript_location(uri, DEPOT_ID, job))
+
+    def test_jaay_https_path_style_transcript_is_accepted(self):
+        job_name = self.start_job()
+        uri = (
+            f"https://s3.eu-west-2.amazonaws.com/{BUCKET}"
+            f"/transcriptions/{DEPOT_ID}/{job_name}.json"
+        )
+        result = self.finish_job(
+            job_name,
+            text="Mangues, mille francs le kilo",
+            transcript_uri=uri,
+        )
+        self.assertEqual(result["outcome"], "ecrit")
+        item = FAKE_TABLE.items[DEPOT_ID]
+        self.assertEqual(item["transcription_statut"], "terminee")
+        self.assertEqual(item["prix_propose"], 1000)
+
+    def test_jaay_https_virtual_hosted_transcript_is_accepted(self):
+        job_name = self.start_job()
+        uri = (
+            f"https://{BUCKET}.s3.eu-west-2.amazonaws.com"
+            f"/transcriptions/{DEPOT_ID}/{job_name}.json"
+        )
+        result = self.finish_job(
+            job_name,
+            text="Mangues, mille francs le kilo",
+            transcript_uri=uri,
+        )
+        self.assertEqual(result["outcome"], "ecrit")
+        item = FAKE_TABLE.items[DEPOT_ID]
+        self.assertEqual(item["transcription_statut"], "terminee")
+        self.assertEqual(item["prix_propose"], 1000)
 
     def test_older_completion_is_ignored(self):
         self.stored_draft(
