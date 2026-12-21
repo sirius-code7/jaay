@@ -212,13 +212,36 @@ def _generer_description(item):
     return _converse(system, user, max_tokens=180)
 
 
-def _description_valide(text):
+def _nombres_dans_texte(text):
+    compact = re.sub(r"(?<=\d)[ \u202f](?=\d)", "", text)
+    return [int(n) for n in re.findall(r"\d+", compact)]
+
+
+def _nombres_inventes(text, allowed_numbers):
+    return [n for n in _nombres_dans_texte(text) if n > 99 and n not in allowed_numbers]
+
+
+def _nombres_autorises_description(item):
+    allowed = set()
+    prix = _to_price(item.get("prix")) or _to_price(item.get("prix_propose"))
+    if prix:
+        allowed.add(prix)
+    for field in ("nom", "nom_propose", "unite", "unite_propose"):
+        value = item.get(field)
+        if isinstance(value, str):
+            allowed.update(_nombres_dans_texte(value))
+    return allowed
+
+
+def _description_valide(text, allowed_numbers=None):
     if not _is_nonempty_text(text) or len(text) > _MAX_DESCRIPTION_CHARS:
         return False
     lowered = _normalize_text(text)
     if "livraison gratuite" in lowered or "livraison offerte" in lowered:
         return False
     if "remise" in lowered or "%" in text:
+        return False
+    if allowed_numbers is not None and _nombres_inventes(text, allowed_numbers):
         return False
     return 2 <= _sentence_count(text) <= 3
 
@@ -253,7 +276,7 @@ def handler_description(event, context):
     if description is None:
         return {"outcome": "donnees_manquantes", "reponse": "Donnees insuffisantes pour rediger une description."}
 
-    if not _description_valide(description):
+    if not _description_valide(description, _nombres_autorises_description(item)):
         return {"outcome": "reponse_invalide", "reponse": "La description generee ne respecte pas le format attendu."}
 
     try:
@@ -378,10 +401,10 @@ def _select_context_products(products, question):
     tokens = _question_tokens(question)
     scored = []
     for product in products:
-        haystack = _normalize_text(
+        haystack_words = set(_normalize_text(
             " ".join(str(product.get(f, "")) for f in ("nom", "nom_rayon", "description", "unite", "vendeuse"))
-        )
-        score = sum(1 for token in tokens if token in haystack)
+        ).split())
+        score = sum(1 for token in tokens if token in haystack_words)
         scored.append((score, product))
     listing_intent = any(
         word in _normalize_text(question)
@@ -451,6 +474,20 @@ def handler_assistant(event, context):
             "outcome": "garde_fou",
             "reponse": "Je ne peux ni promettre de livraison ni accorder de remise. "
                        "Les prix du catalogue restent ceux affiches sur les fiches produits.",
+        }
+
+    allowed_numbers = set()
+    for product in context_products:
+        if product.get("prix"):
+            allowed_numbers.add(product["prix"])
+        for field in ("nom", "unite"):
+            value = product.get(field)
+            if isinstance(value, str):
+                allowed_numbers.update(_nombres_dans_texte(value))
+    if _nombres_inventes(answer, allowed_numbers):
+        return {
+            "outcome": "garde_fou",
+            "reponse": "Je ne peux indiquer que les prix affiches sur les fiches produits du catalogue.",
         }
 
     return {

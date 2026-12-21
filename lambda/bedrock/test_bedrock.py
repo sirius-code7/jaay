@@ -232,7 +232,7 @@ class BedrockDescriptionTests(unittest.TestCase):
         FAKE_TABLE.items["depot-test"] = make_draft()
         FAKE_BEDROCK_CLIENT.response_text = (
             "Bissap rouge séché aux fleurs d'hibiscus choisies. "
-            "Idéal pour préparer un jus de bissap maison, en sachet de 250 g."
+            "Idéal pour préparer un jus de bissap maison, en sachet tout prêt."
         )
         result = self.module.handler_description({"produit_id": "depot-test"}, None)
         self.assertEqual(result["outcome"], "ecrit")
@@ -258,7 +258,7 @@ class BedrockDescriptionTests(unittest.TestCase):
         FAKE_TABLE.items["depot-test"] = make_draft()
         FAKE_BEDROCK_CLIENT.response_text = (
             "Bissap rouge séché aux fleurs d'hibiscus choisies. "
-            "Idéal pour préparer un jus de bissap maison, en sachet de 250 g."
+            "Idéal pour préparer un jus de bissap maison, en sachet tout prêt."
         )
         result = self.module.handler_description({"produit_id": "depot-test"}, None)
         self.assertEqual(result["outcome"], "ecrit")
@@ -305,6 +305,41 @@ class BedrockDescriptionTests(unittest.TestCase):
         result = self.module.handler_description({"produit_id": "depot-test"}, None)
         self.assertEqual(result["outcome"], "reponse_invalide")
         self.assertNotIn("description_proposee", FAKE_TABLE.items["depot-test"])
+
+    def test_description_invented_price_no_write(self):
+        FAKE_TABLE.items["depot-test"] = make_draft()
+        FAKE_BEDROCK_CLIENT.response_text = (
+            "Bissap rouge séché aux fleurs d'hibiscus choisies. "
+            "Il est proposé à 999 francs CFA le sachet."
+        )
+        result = self.module.handler_description({"produit_id": "depot-test"}, None)
+        self.assertEqual(result["outcome"], "reponse_invalide")
+        self.assertNotIn("description_proposee", FAKE_TABLE.items["depot-test"])
+
+    def test_description_percent_promise_rejected(self):
+        FAKE_TABLE.items["depot-test"] = make_draft()
+        FAKE_BEDROCK_CLIENT.response_text = (
+            "Bissap rouge séché aux fleurs d'hibiscus choisies. "
+            "Profitez-en vite avec 20 % de réduction exceptionnelle."
+        )
+        result = self.module.handler_description({"produit_id": "depot-test"}, None)
+        self.assertEqual(result["outcome"], "reponse_invalide")
+        self.assertNotIn("description_proposee", FAKE_TABLE.items["depot-test"])
+
+    def test_guardrail_config_passed_when_env_configured(self):
+        os.environ["BEDROCK_GUARDRAIL_ID"] = "jaay-guardrail-test"
+        os.environ["BEDROCK_GUARDRAIL_VERSION"] = "1"
+        FAKE_TABLE.items["depot-test"] = make_draft()
+        FAKE_BEDROCK_CLIENT.response_text = (
+            "Bissap rouge séché aux fleurs d'hibiscus choisies. "
+            "Idéal pour préparer un jus de bissap maison, en sachet tout prêt."
+        )
+        result = self.module.handler_description({"produit_id": "depot-test"}, None)
+        self.assertEqual(result["outcome"], "ecrit")
+        self.assertEqual(
+            FAKE_BEDROCK_CLIENT.calls[0]["guardrailConfig"],
+            {"guardrailIdentifier": "jaay-guardrail-test", "guardrailVersion": "1"},
+        )
 
     def test_response_with_delivery_promise_rejected(self):
         FAKE_TABLE.items["depot-test"] = make_draft()
@@ -405,6 +440,24 @@ class BedrockAssistantTests(unittest.TestCase):
         system_text = FAKE_BEDROCK_CLIENT.calls[0]["system"][0]["text"]
         self.assertIn("livraison", system_text)
         self.assertIn("remise", system_text)
+
+    def test_assistant_invented_price_blocked(self):
+        FAKE_TABLE.items["bissap-rouge-seche"] = make_published()
+        FAKE_BEDROCK_CLIENT.response_text = (
+            "Le bissap rouge séché est à 600 francs CFA le sachet de 250 g."
+        )
+        result = self.module.handler_assistant({"question": "Avez-vous du bissap ?"}, None)
+        self.assertEqual(result["outcome"], "garde_fou")
+        self.assertNotIn("600", result["reponse"])
+
+    def test_assistant_percent_discount_blocked(self):
+        FAKE_TABLE.items["bissap-rouge-seche"] = make_published()
+        FAKE_BEDROCK_CLIENT.response_text = (
+            "Bénéficiez de 20% de réduction sur le bissap rouge séché aujourd'hui."
+        )
+        result = self.module.handler_assistant({"question": "Avez-vous du bissap ?"}, None)
+        self.assertEqual(result["outcome"], "garde_fou")
+        self.assertNotIn("%", result["reponse"])
 
     def test_bedrock_error_generic_response(self):
         FAKE_TABLE.items["bissap-rouge-seche"] = make_published()
