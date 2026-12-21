@@ -55,10 +55,17 @@ def _get_region():
     return os.environ.get("AWS_REGION") or _DEFAULT_REGION
 
 
+def _get_bedrock_region():
+    # Region d'inference Bedrock, separable de la region des ressources Jaay
+    # (eu-west-2) : surchargeable par BEDROCK_REGION sans changement de code.
+    value = os.environ.get("BEDROCK_REGION")
+    return value.strip() if isinstance(value, str) and value.strip() else _get_region()
+
+
 def _get_bedrock_client():
     global _BEDROCK_CLIENT
     if _BEDROCK_CLIENT is None:
-        _BEDROCK_CLIENT = boto3.client("bedrock-runtime", region_name=_get_region())
+        _BEDROCK_CLIENT = boto3.client("bedrock-runtime", region_name=_get_bedrock_region())
     return _BEDROCK_CLIENT
 
 
@@ -127,6 +134,12 @@ def _converse(system_text, user_text, max_tokens):
     response = _get_bedrock_client().converse(**params)
     if not isinstance(response, dict):
         raise RuntimeError("Reponse Bedrock inattendue")
+    usage = response.get("usage")
+    if isinstance(usage, dict):
+        logger.info(
+            "bedrock_usage model=%s inputTokens=%s outputTokens=%s totalTokens=%s",
+            _model_id(), usage.get("inputTokens"), usage.get("outputTokens"), usage.get("totalTokens"),
+        )
     output = response.get("output") or {}
     message = output.get("message") or {}
     parts = []

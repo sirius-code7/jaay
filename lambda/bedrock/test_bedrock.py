@@ -119,7 +119,8 @@ class FakeBedrockClient:
                     "role": "assistant",
                     "content": [{"text": self.response_text}],
                 }
-            }
+            },
+            "usage": {"inputTokens": 120, "outputTokens": 40, "totalTokens": 160},
         }
 
 
@@ -223,6 +224,7 @@ class BedrockDescriptionTests(unittest.TestCase):
         os.environ["TABLE_NAME"] = "jaay-produits"
         os.environ["INDEX_NAME"] = "statut-cree_le-index"
         os.environ.pop("BEDROCK_MODEL_ID", None)
+        os.environ.pop("BEDROCK_REGION", None)
         os.environ.pop("BEDROCK_GUARDRAIL_ID", None)
         self.module = load_bedrock()
 
@@ -250,6 +252,17 @@ class BedrockDescriptionTests(unittest.TestCase):
         self.assertIn("mille cinq cents francs", prompt)
         self.assertEqual(FAKE_CLIENT_CALLS[0]["service"], "bedrock-runtime")
         self.assertEqual(FAKE_CLIENT_CALLS[0]["region_name"], "eu-west-2")
+
+    def test_bedrock_region_env_override(self):
+        os.environ["BEDROCK_REGION"] = "us-east-1"
+        FAKE_TABLE.items["depot-test"] = make_draft()
+        FAKE_BEDROCK_CLIENT.response_text = (
+            "Bissap rouge séché aux fleurs d'hibiscus choisies. "
+            "Idéal pour préparer un jus de bissap maison, en sachet de 250 g."
+        )
+        result = self.module.handler_description({"produit_id": "depot-test"}, None)
+        self.assertEqual(result["outcome"], "ecrit")
+        self.assertEqual(FAKE_CLIENT_CALLS[0]["region_name"], "us-east-1")
 
     def test_published_product_is_never_touched(self):
         original = make_draft(produit_id="pub-1", statut="publie")
@@ -319,6 +332,7 @@ class BedrockAssistantTests(unittest.TestCase):
         os.environ["TABLE_NAME"] = "jaay-produits"
         os.environ["INDEX_NAME"] = "statut-cree_le-index"
         os.environ.pop("BEDROCK_MODEL_ID", None)
+        os.environ.pop("BEDROCK_REGION", None)
         os.environ.pop("BEDROCK_GUARDRAIL_ID", None)
         self.module = load_bedrock()
 
