@@ -92,12 +92,25 @@ cat > "$BUILD_DIR/policy-demarrage.json" <<JSON
       "Resource": ["*"]
     },
     {
-      "Sid": "WriteTranscriptionOutputs",
+      "Sid": "WriteTranscribeOutputOnly",
       "Effect": "Allow",
       "Action": ["s3:PutObject"],
       "Resource": [
-        "arn:aws:s3:::${BUCKET_NAME}/*.json"
+        "arn:aws:s3:::${BUCKET_NAME}/transcriptions/*/.write_access_check_file.temp",
+        "arn:aws:s3:::${BUCKET_NAME}/transcriptions/*/jaay-*.json"
       ]
+    },
+    {
+      "Sid": "GetTranscribeOutputBucketLocation",
+      "Effect": "Allow",
+      "Action": "s3:GetBucketLocation",
+      "Resource": "arn:aws:s3:::${BUCKET_NAME}"
+    },
+    {
+      "Sid": "ListTranscriptionOutputPrefix",
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket"],
+      "Resource": ["arn:aws:s3:::${BUCKET_NAME}"]
     }
   ]
 }
@@ -115,8 +128,7 @@ cat > "$BUILD_DIR/policy-terminee.json" <<JSON
         "arn:aws:s3:::${BUCKET_NAME}/entrees/*/vocal.m4a",
         "arn:aws:s3:::${BUCKET_NAME}/entrees/*/vocal.mp3",
         "arn:aws:s3:::${BUCKET_NAME}/entrees/*/vocal.ogg",
-        "arn:aws:s3:::${BUCKET_NAME}/transcriptions/*/*.json",
-        "arn:aws:s3:::${BUCKET_NAME}/*.json"
+        "arn:aws:s3:::${BUCKET_NAME}/transcriptions/*/*.json"
       ]
     },
     {
@@ -130,6 +142,12 @@ cat > "$BUILD_DIR/policy-terminee.json" <<JSON
       "Effect": "Allow",
       "Action": ["dynamodb:GetItem", "dynamodb:UpdateItem"],
       "Resource": ["${TABLE_ARN}"]
+    },
+    {
+      "Sid": "ReadTranscribeOutputOnly",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject"],
+      "Resource": "arn:aws:s3:::${BUCKET_NAME}/jaay-*.json"
     }
   ]
 }
