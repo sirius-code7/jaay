@@ -173,6 +173,22 @@ Chaque décision est datée et justifiée. Une décision n'est jamais réécrite
   - La provision des quotas `eu-west-2` reste à obtenir par l'activation du modèle dans la console AWS Bedrock (région Londres) par le responsable du compte ; tant qu'elle n'est pas relue (> 0 via Service Quotas), aucun appel `eu-west-2` ne doit être présenté comme fonctionnel.
   - Si le throttling persiste après réinitialisation journalière (00:00 UTC), l'escalade propre est l'adresse `aws-verification@amazon.com` indiquée par le service, avec l'identifiant du compte — pas de contournement par un autre service d'IA.
 
+## D-12 · Chantier produit UX/UI : l'auvent et l'étiquette productisés, contrats préservés
+
+- **Date :** 21 décembre 2026
+- **Statut :** validée pour l'exécution locale et la prévisualisation ; déploiement en production soumis à autorisation distincte
+- **Contexte :** la vitrine issue de D-03/D-04/D-05 ne montrait que le catalogue (recherche, rayons, fiches sommaires sans photo ni détail), sans espace vendeuse ni assistant, alors que les contrats existent déjà côté backend : catalogue publié (P4), dépôt photo/vocal présigné (P4), classification (P5), transcription (P6). Le palier 7 reste bloqué sur le provisionnement des quotas Bedrock européens (D-11) ; le chantier UX/UI ne doit ni appeler Bedrock, ni modifier les ressources AWS, ni prétendre qu'un backend absent fonctionne.
+- **Décision :**
+  - **Identité :** prolonger D-05 (« l'auvent et l'étiquette ») sans la remplacer — mêmes couleurs validées, même typographie système condensée pour la marque et les prix, étiquette carton inclinée comme signature. L'audit collectif de D-05 reste ouvert ; D-12 ne fige pas la direction, il la produitise.
+  - **Structure produit mono-page :** barre d'application fixe (marque, navigation Catalogue / Espace vendeuses / Assistant, mention de démonstration conservée), accueil avec proposition de valeur et parcours en trois temps, catalogue, espace vendeuses, assistant, pied de page. Les identifiants et le format consommés par le code existant (D-04, recherche, rayons, états) sont préservés.
+  - **Catalogue :** recherche et filtres par rayon inchangés dans leur logique ; fiches devenues des boutons ouvrant un dialogue de détail natif (`<dialog>`) avec prix en étiquette, unité, description et vendeuse ; la photo ne s'affiche que pour un chemin relatif `produits/` du même origine (repli sur l'initiale sinon) — l'affichage des photos CloudFront absolues attendra une CSP décidée au déploiement.
+  - **Espace vendeuses :** pipeline honnête en quatre étapes (dépôt et lecture automatique actifs côté backend ; relecture et publication en préparation, rien n'est publié sans accord). Le formulaire de dépôt valide localement les contrats P4 réels (JPEG/PNG ≤ 15 Mo, vocal WebM/M4A/MP3/OGG ≤ 10 Mo, prénom requis) mais **n'envoie aucun fichier dans l'aperçu** : l'URL du dépôt présigné n'existe pas dans le frontend versionné et la CSP actuelle l'exclut ; le branchement est un micro-task de déploiement distinct.
+  - **Assistant d'aperçu :** recherche déterministe dans les seuls produits publiés déjà chargés, étiquetée comme aperçu local dans l'interface ; budget (« moins de X F ») respecté, injection refusée sans effet sur les prix, aucune promesse de livraison ou de remise, aucun produit/prix inventé. L'assistant rédactionnel Bedrock prendra sa place au déploiement P7, sans changer le contrat d'interface.
+  - **Prévisualisation :** serveur statique local sur la machine du responsable ; repli vers `catalogue.json` limité aux hôtes d'aperçu (`localhost`, `127.0.0.1`, fichier) parce que l'URL Lambda du catalogue n'autorise que l'origine de production — en production, aucun repli. Aucun déploiement CloudFront dans ce chantier.
+- **Conséquences :**
+  - Le déploiement production de cette version exigera une autorisation distincte, le renouvellement de la session AWS CLI et la relecture de la CSP (photos CloudFront, dépôt) au moment du branchement.
+  - La page de relecture/publication (critère 2 de clôture P7) reste à construire ; son identité vendeuse reste la décision ouverte consignée en clôture P7.
+
 ## Décisions en attente
 
 - Validation collective et culturelle de l'identité visuelle (voir D-05).
