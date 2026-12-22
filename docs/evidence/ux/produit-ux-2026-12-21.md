@@ -47,6 +47,15 @@ Lien vérifié le 21 décembre 2026 sur cette machine : `http://127.0.0.1:8765/i
 - **Commits de la refonte** : `5817437` (design + photos), `e193905` (interactions photos/aperçu) ; le présent addendum et D-13 suivent dans le commit docs.
 - Le lien de prévisualisation reste `http://127.0.0.1:8765/index.html` sur cette machine (serveur statique relancé, inchangé) ; la production CloudFront n'a toujours pas été déployée.
 
+## Déploiement production du 22 décembre 2026
+
+- **Autorisation :** le responsable a demandé le remplacement de la version CloudFront par la nouvelle version (session AWS CLI renouvelée par `aws login` le 22 décembre 2026).
+- **Distribution :** `E2ZBTNJLT11OCE` — `https://d126fphxnsq0s8.cloudfront.net/index.html` (origine S3 `jaay-catalogue-535961305607-eu-west-2-535961305607-eu-west-2-an`, inchangée).
+- **Téléversement :** `aws s3 sync web/` sans suppression — 11 objets déposés (`index.html`, `style.css`, `app.js`, `catalogue.json`, 6 photos, `photos/CREDITS.txt`) ; aucune autre ressource modifiée.
+- **Invalidation :** `I6TMLDJRQPJB7IP0KVMXM2D1QB` créée sur `/*`, statut `Completed` relu par API.
+- **Vérification publique :** page, styles, script et photos en HTTP 200 ; marqueurs du nouveau design présents dans les fichiers servis ; navigateur sur l'origine CloudFront : titre « Jaay — Le marché Tilène en images », catalogue réel chargé (« 5 produits »), hero photographié chargé. L'ancien serveur local de prévisualisation avait été arrêté à la demande du responsable avant ce déploiement.
+- **Palier bloqué P7 (inchangé par ce déploiement)** : dossier quotas `CASE_OPENED` (CaseId `179781908300954`) et quotas Nova Lite toujours à 0 relus le 22 décembre 2026 à 10:51 UTC en `eu-west-1` comme `eu-west-2` ; aucun appel Bedrock effectué.
+
 ## Commits du chantier
 
 - `fb4db4b` — structure produit et design system (`web/index.html`, `web/style.css`).
