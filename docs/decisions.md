@@ -189,6 +189,18 @@ Chaque décision est datée et justifiée. Une décision n'est jamais réécrite
   - Le déploiement production de cette version exigera une autorisation distincte, le renouvellement de la session AWS CLI et la relecture de la CSP (photos CloudFront, dépôt) au moment du branchement.
   - La page de relecture/publication (critère 2 de clôture P7) reste à construire ; son identité vendeuse reste la décision ouverte consignée en clôture P7.
 
+## D-13 · Refonte produit : rupture avec la vitrine, marketplace photo-first sombre
+
+- **Date :** 22 décembre 2026
+- **Statut :** validée par le responsable (retour du 21 décembre 2026 sur la passe D-12, jugée trop proche de l'ancienne vitrine et sans photos) ; déploiement production soumis à autorisation distincte
+- **Contexte :** la passe D-12 avait conservé le langage de l'ancienne vitrine (liste claire, initiale en guise de visuel, étiquette carton) en y ajoutant des sections. Le responsable a exigé un vrai produit inspiré des marketplaces actuelles (ses références : marketplace photo-first type Ovemnic, hero sombre typographique type Beam, dashboards vendeurs type Tanium/Shoplytic) et des photos réelles.
+- **Décision :**
+  - **Nouveau langage :** nuit verte profonde (`#0d2b23`), doré signature (`#e9a13b`), crème chaud, accent hibiscus ; typographie système extra-grasse à chasse resserrée pour les titres ; fini l'auvent et la liste claire de l'ancienne vitrine (D-05/D-12 remplacées sur le design, leurs contrats fonctionnels — catalogue D-04, recherche, états — sont préservés).
+  - **Photo d'abord :** hero sombre avec collage (grande photo de marché + cartes produit flottantes prix), grille de cartes photo 4:3 avec badge rayon et pastille prix, dialogue produit en pleine photo, vignettes photo dans les réponses de l'assistant. Les photos de démonstration sont des images libres locales (`web/photos/`, crédits et licences dans `web/photos/CREDITS.txt`) ; la génération d'images via le modèle par défaut étant impossible sans solde, aucune dépense n'a été engagée.
+  - **Dashboard vendeuse :** panneau d'étapes sombre en colonne, formulaire clair avec zones de dépôt visuelles, aperçu en temps réel de la future fiche (photo choisie affichée localement, prénom reporté) façon « create product » des références ; l'honnêteté D-12 est inchangée (aucun envoi dans l'aperçu, relecture/publication en préparation).
+  - **Contrats inchangés :** mêmes identifiants DOM pour le catalogue, même CSP, même repli d'aperçu local limité ; seules les classes et la composition changent.
+- **Conséquences :** la validation collective de D-05 devient sans objet sur le design (l'identité est désormais celle de D-13) ; le déploiement production suivra la même procédure différée qu'en D-12 (autorisation, session AWS renouvelée, CSP photos/dépôt relue).
+
 ## Décisions en attente
 
 - Validation collective et culturelle de l'identité visuelle (voir D-05).

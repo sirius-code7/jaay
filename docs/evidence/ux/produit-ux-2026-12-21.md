@@ -38,6 +38,15 @@ Lien vérifié le 21 décembre 2026 sur cette machine : `http://127.0.0.1:8765/i
 - Page de relecture/publication non construite (décision identité vendeuse ouverte, cf. clôture P7).
 - Validation collective et culturelle de l'identité (D-05) toujours en attente auprès des vendeuses.
 
+## Refonte du 22 décembre 2026 (D-13) — rupture avec la vitrine
+
+À la demande expresse du responsable (passe précédente jugée sans créativité, sans photos, trop proche de l'ancienne vitrine), le design a été entièrement repris à partir de ses références : marketplace photo-first (grille de cartes photographiques, prix en pastille), hero sombre à typographie géante avec collage photo (type Beam), dashboard vendeuse à panneau sombre et aperçu en direct (type Tanium/Shoplytic).
+
+- **Photos réelles locales** : six images libres téléchargées dans `web/photos/` (Wikimedia Commons et Openverse ; crédits, auteurs et licences dans `web/photos/CREDITS.txt` — attention : la photo panier doit son crédit de métadonnées à compléter avant tout usage commercial, la photo mangues est CC BY-ND, la photo héros CC BY-NC-SA). La génération d'images par le modèle par défaut a échoué faute de solde (deux modèles testés, aucun débit) : aucune dépense engagée.
+- **Vérifié au navigateur le 22 décembre 2026** : hero sombre avec vraie photo de marché et cartes prix flottantes ; grille catalogue photo-first (badges rayons, 5 produits) ; dialogue Bissap avec photo chargée ; assistant avec vignette photo et prix catalogue exact ; aperçu vendeuse temps réel (photo choisie affichée en vignette et dans la carte d'aperçu, prénom reporté, aucun envoi).
+- **Commits de la refonte** : `5817437` (design + photos), `e193905` (interactions photos/aperçu) ; le présent addendum et D-13 suivent dans le commit docs.
+- Le lien de prévisualisation reste `http://127.0.0.1:8765/index.html` sur cette machine (serveur statique relancé, inchangé) ; la production CloudFront n'a toujours pas été déployée.
+
 ## Commits du chantier
 
 - `fb4db4b` — structure produit et design system (`web/index.html`, `web/style.css`).
