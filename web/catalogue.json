@@ -1,11 +1,26 @@
 {
   "demonstration": true,
   "rayons": [
-    { "id": "fruits-legumes", "nom": "Fruits et légumes" },
-    { "id": "epices", "nom": "Épices" },
-    { "id": "tissus", "nom": "Tissus" },
-    { "id": "artisanat", "nom": "Artisanat" },
-    { "id": "cosmetiques", "nom": "Cosmétiques" }
+    {
+      "id": "fruits-legumes",
+      "nom": "Fruits et légumes"
+    },
+    {
+      "id": "epices",
+      "nom": "Épices"
+    },
+    {
+      "id": "tissus",
+      "nom": "Tissus"
+    },
+    {
+      "id": "artisanat",
+      "nom": "Artisanat"
+    },
+    {
+      "id": "cosmetiques",
+      "nom": "Cosmétiques"
+    }
   ],
   "produits": [
     {
@@ -16,7 +31,7 @@
       "unite": "kilo",
       "vendeuse": "Awa",
       "description": "Mangues à chair juteuse et parfumée, venues de Casamance.",
-      "photo": null
+      "photo": "photos/mangues.jpg"
     },
     {
       "id": "bissap-rouge-seche",
@@ -26,7 +41,7 @@
       "unite": "sachet de 250 g",
       "vendeuse": "Fatou",
       "description": "Fleurs d'hibiscus séchées, pour préparer le jus de bissap.",
-      "photo": null
+      "photo": "photos/bissap.jpg"
     },
     {
       "id": "pagne-wax",
@@ -36,7 +51,7 @@
       "unite": "pièce de 6 yards",
       "vendeuse": "Mariama",
       "description": "Coton imprimé aux motifs colorés, pour un boubou, une jupe ou une tenue sur mesure.",
-      "photo": null
+      "photo": "photos/pagne.jpg"
     },
     {
       "id": "panier-tresse",
@@ -46,7 +61,7 @@
       "unite": "pièce",
       "vendeuse": "Ndèye",
       "description": "Panier tressé à la main, solide, pour le marché comme pour la maison.",
-      "photo": null
+      "photo": "photos/panier.jpg"
     },
     {
       "id": "beurre-karite",
@@ -56,7 +71,7 @@
       "unite": "pot de 250 g",
       "vendeuse": "Coumba",
       "description": "Beurre de karité non raffiné, pour nourrir la peau et les cheveux.",
-      "photo": null
+      "photo": "photos/karite.jpg"
     }
   ]
 }
