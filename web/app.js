@@ -62,6 +62,23 @@ function photoRelative(photo) {
   return null;
 }
 
+// Visuels de démonstration versionnés dans web/photos/, associés aux cinq
+// produits de démonstration par identifiant. La Lambda catalogue renvoie
+// photo=null pour ces fiches : sans ce pont, la production n'afficherait
+// aucune image alors que les fichiers sont bien en ligne. Aucun produit
+// hors démonstration n'est concerné (identifiants exacts uniquement).
+const PHOTOS_DEMONSTRATION = {
+  "mangues-casamance": "photos/mangues.jpg",
+  "bissap-rouge-seche": "photos/bissap.jpg",
+  "pagne-wax": "photos/pagne.jpg",
+  "panier-tresse": "photos/panier.jpg",
+  "beurre-karite": "photos/karite.jpg",
+};
+
+function photoDuProduit(produit) {
+  return photoRelative(produit.photo) || PHOTOS_DEMONSTRATION[produit.id] || null;
+}
+
 // Contrôle le format D-04 : une structure invalide rejette tout le catalogue,
 // un produit invalide est seulement écarté.
 function lireCatalogue(doc) {
@@ -208,7 +225,7 @@ function creerFiche(produit) {
   const bouton = fiche.querySelector(".fiche-bouton");
   bouton.dataset.produitId = produit.id;
   bouton.setAttribute("aria-label", `Voir la fiche de ${produit.nom}`);
-  const photo = photoRelative(produit.photo);
+  const photo = photoDuProduit(produit);
   const image = fiche.querySelector(".fiche-photo");
   const visuel = fiche.querySelector(".fiche-visuel");
   if (photo) {
@@ -258,7 +275,7 @@ function ouvrirFiche(produit) {
   page.dialogueVendeuse.textContent = `Vendeuse : ${produit.vendeuse}`;
   page.dialoguePhoto.hidden = true;
   page.dialogueVisuel.hidden = false;
-  const photo = photoRelative(produit.photo);
+  const photo = photoDuProduit(produit);
   if (photo) {
     page.dialoguePhoto.src = photo;
     page.dialoguePhoto.alt = `Photo de ${produit.nom}`;
@@ -395,7 +412,7 @@ function ajouterMessage(role, texte, produits) {
     const liste = document.createElement("ul");
     for (const produit of produits) {
       const ligne = document.createElement("li");
-      const photo = photoRelative(produit.photo);
+      const photo = photoDuProduit(produit);
       if (photo) {
         const vignette = document.createElement("img");
         vignette.className = "assistant-thumb";
