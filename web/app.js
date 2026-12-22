@@ -31,6 +31,13 @@ const page = {
   assistantFil: document.getElementById("assistant-fil"),
   assistantForm: document.getElementById("assistant-form"),
   assistantTexte: document.getElementById("assistant-texte"),
+  depotApercuPhoto: document.getElementById("depot-apercu-photo"),
+  depotPhotoTexte: document.getElementById("depot-photo-texte"),
+  depotPhotoIcone: document.getElementById("depot-photo-icone"),
+  depotVocalNom: document.getElementById("depot-vocal-nom"),
+  apercuPhoto: document.getElementById("apercu-photo"),
+  apercuInitiale: document.getElementById("apercu-initiale"),
+  apercuVendeuse: document.getElementById("apercu-vendeuse"),
 };
 
 const formatPrix = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "XOF" });
@@ -45,6 +52,14 @@ function normaliser(texte) {
 
 function estTexte(valeur) {
   return typeof valeur === "string" && valeur.trim() !== "";
+}
+
+// Seules les photos relatives du même origine sont affichées (CSP img-src
+// 'self') : chemins publiés produits/ ou visuels locaux photos/.
+function photoRelative(photo) {
+  if (typeof photo !== "string") return null;
+  if (photo.startsWith("produits/") || photo.startsWith("photos/") || photo.startsWith("assets/")) return photo;
+  return null;
 }
 
 // Contrôle le format D-04 : une structure invalide rejette tout le catalogue,
@@ -185,7 +200,7 @@ function creerFiche(produit) {
   };
   remplir(".fiche-initiale", Array.from(produit.nom.trim())[0].toLocaleUpperCase("fr-FR"));
   remplir(".fiche-nom", produit.nom);
-  remplir(".fiche-rayon", produit.nomRayon);
+  remplir(".fiche-rayon-badge", produit.nomRayon);
   remplir(".etiquette", formatPrix.format(produit.prix).replace(/ /g, " "));
   remplir(".fiche-unite", `par ${produit.unite}`);
   remplir(".fiche-description", produit.description);
@@ -193,6 +208,17 @@ function creerFiche(produit) {
   const bouton = fiche.querySelector(".fiche-bouton");
   bouton.dataset.produitId = produit.id;
   bouton.setAttribute("aria-label", `Voir la fiche de ${produit.nom}`);
+  const photo = photoRelative(produit.photo);
+  const image = fiche.querySelector(".fiche-photo");
+  const visuel = fiche.querySelector(".fiche-visuel");
+  if (photo) {
+    image.src = photo;
+    image.alt = `Photo de ${produit.nom}`;
+    image.hidden = false;
+    visuel.hidden = true;
+  } else {
+    image.hidden = true;
+  }
   return fiche;
 }
 
@@ -232,8 +258,9 @@ function ouvrirFiche(produit) {
   page.dialogueVendeuse.textContent = `Vendeuse : ${produit.vendeuse}`;
   page.dialoguePhoto.hidden = true;
   page.dialogueVisuel.hidden = false;
-  if (typeof produit.photo === "string" && produit.photo.startsWith("produits/")) {
-    page.dialoguePhoto.src = produit.photo;
+  const photo = photoRelative(produit.photo);
+  if (photo) {
+    page.dialoguePhoto.src = photo;
     page.dialoguePhoto.alt = `Photo de ${produit.nom}`;
     page.dialoguePhoto.hidden = false;
     page.dialogueVisuel.hidden = true;
@@ -319,6 +346,35 @@ for (const champ of [page.depotVendeuse, page.depotPhoto, page.depotVocal]) {
   champ.addEventListener("change", () => { page.depotEtat.textContent = ""; });
 }
 
+// Aperçus locaux du dépôt (aucun envoi) : vignette de la photo choisie dans
+// la zone de dépôt et dans la carte d'aperçu, nom du vocal, prénom qui suit.
+let apercuPhotoUrl = null;
+page.depotPhoto.addEventListener("change", () => {
+  const fichier = page.depotPhoto.files[0];
+  if (!fichier) return;
+  page.depotPhotoTexte.textContent = fichier.name;
+  if (apercuPhotoUrl) URL.revokeObjectURL(apercuPhotoUrl);
+  apercuPhotoUrl = URL.createObjectURL(fichier);
+  page.depotApercuPhoto.src = apercuPhotoUrl;
+  page.depotApercuPhoto.hidden = false;
+  page.depotPhotoIcone.hidden = true;
+  page.apercuPhoto.src = apercuPhotoUrl;
+  page.apercuPhoto.hidden = false;
+  page.apercuInitiale.hidden = true;
+});
+
+page.depotVocal.addEventListener("change", () => {
+  const fichier = page.depotVocal.files[0];
+  if (!fichier) return;
+  const tailleMo = (fichier.size / 1_000_000).toFixed(1).replace(".", ",");
+  page.depotVocalNom.textContent = `${fichier.name} · ${tailleMo} Mo`;
+});
+
+page.depotVendeuse.addEventListener("input", () => {
+  const valeur = page.depotVendeuse.value.trim();
+  page.apercuVendeuse.textContent = valeur ? `Par ${valeur}` : "Par vous";
+});
+
 // Assistant d'aperçu : recherche locale dans les produits publiés déjà
 // chargés. Aucun appel réseau, aucun prix ou produit inventé, aucune
 // promesse de livraison ni de remise. L'assistant rédactionnel Bedrock
@@ -339,8 +395,18 @@ function ajouterMessage(role, texte, produits) {
     const liste = document.createElement("ul");
     for (const produit of produits) {
       const ligne = document.createElement("li");
-      ligne.textContent =
+      const photo = photoRelative(produit.photo);
+      if (photo) {
+        const vignette = document.createElement("img");
+        vignette.className = "assistant-thumb";
+        vignette.src = photo;
+        vignette.alt = "";
+        ligne.append(vignette);
+      }
+      const texte = document.createElement("span");
+      texte.textContent =
         `${produit.nom} — ${formatPrix.format(produit.prix)} par ${produit.unite} (vendeuse : ${produit.vendeuse})`;
+      ligne.append(texte);
       liste.append(ligne);
     }
     bloc.append(liste);
